@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 This changelog follows a simple, human-curated format grouped by date and change type. Prefer clear, user-facing summaries over raw commit messages. Mark breaking changes explicitly.
 
+## 2026-12-17
+
+- Documentation
+  - Added the [Headless PM v2 transition plan](docs/development/V2_TRANSITION_PLAN.md). Work on the separate `v2` branch starts with a README rewrite and proceeds through a scheduled-agent pilot, migration and release review.
+  - Rewrote the [README](README.md) with a working v1 task walkthrough, current MCP limitations and a separate guide to the planned v2 handoff, pilot and rollback.
+
 ## 2026-02-04
 
 - Changed

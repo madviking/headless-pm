@@ -1,596 +1,188 @@
-# Headless PM - LLM Agent Task Coordination API
+# Headless PM
 
-A comprehensive REST API for coordinating LLM agents in software development projects with document-based communication, service registry, and Git workflow integration.
+Headless PM gives developers, project managers and coding agents a shared record of work. When one session ends, the next person or agent can see which tasks are ready, who is working on them and what needs review. The REST API stores the backlog, comments, documents, mentions and status history. The dashboard shows the same project.
 
-You would usually create several copies of a repository locally, giving each agent a different directory to work in. Each agent can then register itself, retrieve tasks, communicate through the API, and finally commit to GIT.
+**Use [`main`](https://github.com/madviking/headless-pm/tree/main) for a working v1 installation.** Start with the [local walkthrough](#run-v1-locally) or see the [original v1 quick start](https://github.com/madviking/headless-pm/blob/191061a615cec89f122efa738f4d9684b0e924e6/README.md#-quick-start).
 
-I use this with Claude Code, but it should work with any LLM Agent. 
+**`v2` is under development.** Today an agent can pick up a ticket, but a fresh QA session may still need the developer's terminal to find the change and its test results. The [v2 design](#how-v2-will-handle-the-same-task) makes that handoff part of the task. Codex and Claude Code decide **when to run**. Headless PM will decide **who can do what** and preserve the evidence between runs.
 
-## ⚡ Quick Start
+| On this branch | Status |
+| --- | --- |
+| v1 API and Python client from registration to QA pickup | Verified on local SQLite |
+| One-step MCP setup for Codex and Claude Code | Planned |
+| Server-managed identities, permissions, instructions, atomic claims and checkpoints | Planned |
+| Shared MCP tools, immediate idle result and independent review of a specific change | Planned |
+| Dashboard actions for assignments, blockers, reviews and missed runs | Planned |
+| Scheduled two-client pilot, migration and rollback rehearsal | Planned |
 
-### Option 1: UV Install (Recommended)
+## Run v1 locally
+
+Use a fresh directory, Python 3.11+ and a trusted local machine. This example uses a disposable SQLite database. Keep existing installations on their current configuration. The v1 API accepts shared keys and the dashboard exposes its configured key to the browser.
+
+### 1. Start the API
 
 ```bash
-# Install from GitHub
-uv tool install git+https://github.com/madviking/headless-pm.git
-
-# Or clone and install locally
-git clone https://github.com/madviking/headless-pm.git
+git clone --branch main https://github.com/madviking/headless-pm.git
 cd headless-pm
-uv venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-uv pip install .            # or uv pip install ".[dev]" to run tests
-
-# Start complete system (API + Dashboard)
-headless-pm
-```
-
-**Note about Apple M-series processors**: In the unlikely case that uv install fails due to x86/arm compatibility issue related to Pydantic, run ```uv cache clean``` first. 
-
-**That's it!** HeadlessPM starts with:
-- API server: http://localhost:6969
-- Web dashboard: http://localhost:3001 (auto-starts with event-driven monitoring)
-- API docs: http://localhost:6969/api/v1/docs
-- Health status: http://localhost:6969/health (includes dashboard status)
-
-**New in v1.0+**: Enhanced process management with automatic dashboard lifecycle and health monitoring.
-
-### Option 2: Development Setup
-
-```bash
-# Clone for development
-git clone <repository>
-cd headless-pm
-
-# Setup environment
-./setup/universal_setup.sh
-
-# Start supervisor (API/MCP/Dashboard)
-./start.sh            # normal start
-./start.sh --kill     # prompt to free busy ports (e.g., 3001)
-```
-
-### Running Tests
-
-```bash
-python -m pytest tests/  # After installing with .[dev]
-```
-
-### Platform-Specific Setup Notes
-
-**Important:** Due to platform-specific dependencies (particularly pydantic), this project uses different virtual environments for different architectures:
-
-- **ARM64 (Native Mac)**: Uses `venv` with standard package installation
-- **x86_64 (Claude Code)**: Uses `claude_venv` with specific pydantic versions for compatibility
-
-The `universal_setup.sh` script automatically detects your architecture and creates the appropriate environment. This ensures compatibility whether you're running on native Mac hardware or within Claude Code's environment.
-
-The start script automatically checks dependencies, initializes database, and starts the server on `http://localhost:6969`.
-
-**Environment Configuration:**
-- Services are only started if their port is defined in `.env`
-- Dashboard behavior controlled by environment variables:
-  - `DASHBOARD_PORT` - Web dashboard port (default: 3001, unset = disabled)
-  - `HEADLESS_PM_AUTO_DASHBOARD` - Auto-start dashboard (default: true)
-- Service ports:
-  - `SERVICE_PORT` - API server (default: 6969)
-  - `MCP_PORT` - MCP server (default: 6968)
-
-**Port Conflicts:**
-- Use `./start.sh --kill` to interactively free ports (6969 API, 6968 MCP, 3001 Dashboard).
-- The script lists the processes on the port and asks for confirmation before terminating.
-- If you decline, that service is skipped to avoid crashes (e.g., EADDRINUSE).
-- Alternatively, change ports in `.env` (`SERVICE_PORT`, `MCP_PORT`, `DASHBOARD_PORT`).
-
-**Dashboard Control Examples:**
-```bash
-# Disable dashboard completely
-unset DASHBOARD_PORT  # or remove from .env
-
-# Enable dashboard but disable auto-start
-HEADLESS_PM_AUTO_DASHBOARD=false headless-pm
-
-# Use different port
-DASHBOARD_PORT=8080 headless-pm
-```
-
-## 🚀 Features
-
-### Core Task Management
-- **Epic → Feature → Task hierarchy** for comprehensive project organization
-- **Role-based task assignment** with skill levels (junior, senior, principal)
-- **Task complexity workflows** (major → PR required, minor → direct commit)
-- **Complete task lifecycle** with status tracking and evaluation
-- **Git branch integration** with automated workflow decisions
-- **Task comments** with @mention support for collaboration
-
-### Agent Communication
-- **Document-based messaging** with automatic @mention detection
-- **Notification system** for cross-agent communication
-- **Changes polling** for efficient real-time updates
-- **Activity feed** with comprehensive changelog
-
-### Service Management
-- **Service registry** for tracking microservices
-- **Heartbeat monitoring** with automatic status detection
-- **Health dashboard** for system overview
-
-### Developer Experience
-- **Real-time CLI dashboard** for project monitoring
-- **Web Dashboard** with real-time project overview and analytics
-- **Python client helper** (`headless_pm_client.py`) with full API coverage
-- **MCP server integration** for Claude Code natural language commands
-- **Agent instruction system** with Git workflow guidance
-- **Database migrations** for schema evolution
-- **Sample workflows** and examples
-
-## 🏗️ Architecture
-
-- **FastAPI** REST API with OpenAPI documentation
-- **SQLModel** ORM with SQLite/MySQL support
-- **Document-driven** agent communication
-- **Polling-based** updates (no WebSockets)
-- **File-based** agent instructions
-- **Stateless** agent design
-
-## 📋 Detailed Setup
-
-### Manual Environment Setup (if not using universal_setup.sh)
-
-**For Claude Code:**
-```bash
-# Create Claude-specific virtual environment
-python -m venv claude_venv
-source claude_venv/bin/activate
-pip install pydantic==2.11.7 pydantic-core==2.33.2
-pip install -r setup/requirements.txt
-```
-
-**For Standard Development:**
-```bash
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r setup/requirements.txt
-```
-
-### Configuration
-```bash
-# Configure environment (if not already done by setup script)
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r setup/requirements.txt
 cp env-example .env
-# Edit .env with your settings
-
-# Initialize database (if needed)
-python -m src.cli.main init
-python -m src.cli.main seed  # Optional: add sample data
 ```
 
-### 3. Run Application
+In `.env`, keep `DB_CONNECTION=sqlite`, set `DATABASE_URL=sqlite:///demo.db` and replace **both** `API_KEY` and `API_KEY_HEADLESS_PM` with the same fresh local key. Use `ENVIRONMENT=production` to disable the built-in development keys. Keep the file private.
+
 ```bash
-# Start API server
-uvicorn src.main:app --reload --port 6969
-
-# Or use CLI
-python -m src.cli.main serve --port 6969
+python -m uvicorn src.main:app --host 127.0.0.1 --port 6969
 ```
 
-### 4. Setup on your own project (most common use case)
-- Copy the entire directory from agents/client to your project root renaming it as headlesspm. 
-- Create .env file with your API key inside this folder
-- Start your sessions like this (one of each role recommended):
+Startup creates the tables. Check [database health](http://127.0.0.1:6969/health) and [REST API docs](http://127.0.0.1:6969/api/v1/docs). The health endpoint only tracks dashboards started by the API process. Check a separately started dashboard in the browser.
+
+### 2. Open the dashboard
+
+With Node.js 18+ and npm, open a second terminal in the checkout. Load only your own trusted shell configuration.
+
 ```bash
-claude < headlesspm/team_roles/pm.md
+source .env
+cd dashboard
+npm install
+NEXT_PUBLIC_API_URL=http://127.0.0.1:6969 NEXT_PUBLIC_API_KEY="$API_KEY_HEADLESS_PM" \
+  npm run dev -- --hostname 127.0.0.1
 ```
-- You can directly chat with the PM agent and ask it to create epics and tasks, assign them to agents, and track progress.
-- Chatting work even without connecting with MCP. In fact, MCP server doesn't provide much value over using it directly with the client.
-- If there are no tasks, api will take 3 minutes to respond. This turned out to be the most reliable way to keep the Claude session alive
 
-Once Claude completes its task, it will automatically get a new task as a response. 
+Open [the board](http://127.0.0.1:3001) and watch the task move as you run the commands below. If requests return 401, check the key and restart the dashboard.
 
+Alternatively, [`start.sh`](start.sh) can supervise the API, dashboard and simple SSE service together. Use it **instead of** the two startup commands, on a trusted network with a fresh database. It can bind services beyond localhost and reset a database it considers incomplete. Configure `SERVICE_PORT`, `DASHBOARD_PORT` and optional `MCP_PORT` in `.env`, then run `source .env` and `NEXT_PUBLIC_API_KEY="$API_KEY_HEADLESS_PM" ./start.sh` in the activated environment.
 
-### 5. Monitor with Dashboard
+### 3. Connect a project
 
-#### CLI Dashboard
+In a third terminal at the Headless PM root, set `project` to your own project directory. Choose a directory without an existing `headless_pm` installation for this first run.
+
 ```bash
-# Real-time CLI dashboard
-python -m src.cli.main dashboard
+source .venv/bin/activate
+source .env
+export API_KEY_HEADLESS_PM
+export HEADLESS_PM_URL=http://127.0.0.1:6969
+project=/path/to/your/project
+mkdir "$project/headless_pm"
+cp agents/client/headless_pm_client.py "$project/headless_pm/"
+cp -R agents/client/team_roles "$project/headless_pm/"
+cd "$project"
+pm=headless_pm/headless_pm_client.py
+python "$pm" context
 ```
 
-#### Web Dashboard
-The web dashboard provides a real-time view of your project:
+The [Python client](agents/client/headless_pm_client.py) needs `requests`. Give each agent the URL and key in its environment, and load the matching [role file](agents/client/team_roles) as its instructions. For example, from the project root you can run `claude < headless_pm/team_roles/pm.md`. Review the copied paths, continuous polling and Git instructions against your project rules first. The client looks two directories above its containing folder for `.env`, so explicitly exporting the key avoids relying on the copy location.
+
+### 4. Release one task and pick it up
+
+Try the workflow manually in the same shell. On an empty database the first epic, feature and task each have ID `1`. Otherwise substitute the IDs returned by each command. The branch field records a name only.
+
 ```bash
-# Dashboard runs automatically with start.sh
-# Or access directly at http://localhost:3001
-# If 3001 is busy, start.sh will skip it unless you run with --kill,
-# or set a different port via DASHBOARD_PORT in .env
+python "$pm" register --agent-id planner --role pm --level senior
+python "$pm" register --agent-id builder --role backend_dev --level senior
+python "$pm" register --agent-id reviewer --role qa --level senior
+python "$pm" epics create --name Membership --description "Manage access" --agent-id planner
+python "$pm" features create --epic-id 1 --name Invitations --description "Manage invites" --agent-id planner
+python "$pm" tasks create --feature-id 1 --title "Cancel a pending invitation" \
+  --description "Cancel pending invites only. Preserve accepted invites." \
+  --target-role backend_dev --difficulty senior --complexity major \
+  --branch feature/cancel-invite --agent-id planner
+python "$pm" tasks list --status pending
 ```
 
-![Dashboard Overview](docs/images/dashboard-overview.png)
+A new task is `pending` and stays out of normal pickup. The PM checks the criteria and dependencies, then releases it as `created`. **This is a team convention in v1.** The status endpoint accepts updates from other registered agents too.
 
-**Dashboard Features:**
-- **Project Overview** - Real-time statistics for tasks, agents, and services
-- **Epic Progress Tracking** - Visual progress for all epics and features
-- **Active Agents Monitor** - See which agents are online and their current tasks
-- **Recent Activity Feed** - Live updates of task changes and communications
-- **Service Health** - Monitor all registered services and their status
-- **Analytics** - Task completion rates, agent productivity, and more
+```bash
+python "$pm" tasks status 1 --status created --agent-id planner
+python "$pm" tasks next --role backend_dev --level senior
+python "$pm" tasks lock 1 --agent-id builder
+python "$pm" tasks status 1 --status under_work --agent-id builder
+```
 
+Discovery and locking are separate. Check the returned task ID before locking it. Proceed only if `locked_by` is your agent. On a 409, request another task. Locking leaves the status unchanged, so mark it `under_work` explicitly.
 
+For this demo, simulate the handoff. For real work, record a retrievable change reference, test commands, results and gaps in the task or a linked document before submitting.
 
-![Epic Progress](docs/images/dashboard-epics.png)
+```bash
+python "$pm" tasks status 1 --status dev_done --agent-id builder --notes "Demo handoff only"
+python "$pm" tasks next --role qa --level senior
+```
 
-## 📖 API Documentation
+Leaving `under_work` clears the lock. QA should now see the same task as `dev_done`. Registration and status updates can also return a `next_task` suggestion. The CLI's `tasks next` can wait up to **180 seconds** before returning `null`. To check the developer queue once, use the REST API directly.
 
-### Core Endpoints
-- `POST /api/v1/register` - Register agent with role/level and connection type
-- `GET /api/v1/context` - Get project configuration
-- `DELETE /api/v1/agents/{agent_id}` - Delete agent (PM only)
+```bash
+curl -fsS -H "X-API-Key: $API_KEY_HEADLESS_PM" \
+  "$HEADLESS_PM_URL/api/v1/tasks/next?role=backend_dev&level=senior&timeout=0"
+```
 
-### Epic/Feature/Task Management
-- `POST /api/v1/epics` - Create epic (PM/Architect only)
-- `GET /api/v1/epics` - List epics with progress tracking
-- `DELETE /api/v1/epics/{id}` - Delete epic (PM only)
-- `POST /api/v1/features` - Create feature under epic
-- `GET /api/v1/features/{epic_id}` - List features for epic
-- `DELETE /api/v1/features/{id}` - Delete feature
-- `POST /api/v1/tasks/create` - Create task (with complexity: major/minor)
-- `GET /api/v1/tasks/next` - Get next available task for role
-- `POST /api/v1/tasks/{id}/lock` - Lock task to prevent conflicts
-- `PUT /api/v1/tasks/{id}/status` - Update task progress
-- `POST /api/v1/tasks/{id}/evaluate` - Approve/reject tasks (architect/PM)
-- `POST /api/v1/tasks/{id}/comment` - Add comment with @mention support
+### Where v1 MCP support ends
 
-### Communication
-- `POST /api/v1/documents` - Create document with @mention detection
-- `GET /api/v1/documents` - List documents with filtering
-- `GET /api/v1/mentions` - Get notifications for agent
+Use the Python client for the walkthrough. The [MCP implementations](src/mcp) differ in what they advertise and what reaches the API.
 
-### Service Registry
-- `POST /api/v1/services/register` - Register service with optional ping URL
-- `POST /api/v1/services/{name}/heartbeat` - Send heartbeat
-- `GET /api/v1/services` - List all services with health status
-- `DELETE /api/v1/services/{name}` - Unregister service
+| Entry point | Current limitation |
+| --- | --- |
+| `start.sh` → `simple_sse_server.py` | Lists `get_next_task` but only handles registration and context. |
+| `python -m src.mcp` → `server.py` | Task creation omits required fields. Lock and status put the agent ID in the body while REST expects a query parameter. The packaged `headless-pm-mcp` script points directly to an async function. |
+| `http_server.py` and `streamable_http_server.py` | Send `skill_level` instead of `level` for pickup. A failed request can look like an empty queue. |
+| `sse_server.py` | Advertises task operations its call handler does not implement. Both SSE variants send an unsupported `mcp_sse` connection type. |
+| `stdio_bridge.py` | Needs the HTTP adapter's `/mcp/tools` routes. The simple SSE service lacks them. |
+| `websocket_server.py` | Calls tool handlers that the base class defines as local functions, leaving dispatch incomplete. |
+| [Standalone Claude bridge](agents/claude/headless-pm-mcp-bridge.py) | Uses a fixed `mcp-agent` identity for lock and status and can report success on failed writes. |
 
-### Health Monitoring
-- `GET /health` - System health with database and dashboard status
-- `GET /status` - Detailed status with metrics
+## How v2 will handle the same task
 
-**Health Endpoint Response (New in v1.0+):**
+**Planned walkthrough.** The following prompt and examples describe the pilot. The v2 tools and response formats are proposals. Do not schedule them against a v1 queue.
+
+Use this exact prompt for both clients.
+
+> Connect to Headless PM and request one assignment. If idle, exit. Otherwise follow the assignment and repository instructions, record progress and evidence, then submit the result or report a blocker. End the run.
+
+1. **Plan.** The PM releases “Cancel a pending invitation” once both criteria are clear. A pending invitation can be cancelled. An accepted one must stay accepted.
+2. **Implement.** A scheduled developer run calls `get_assignment`. The server checks its credential, capabilities and dependencies, then claims one task. The developer saves a checkpoint and submits patch A with its base revision and test results.
+3. **Reject.** QA retrieves patch A in a fresh workspace, accepts an invitation, then cancels it successfully. QA records the steps and the unexpected result against A.
+4. **Correct.** A fresh developer run receives the finding, adds a regression test and submits patch B. A verdict on A cannot apply to B.
+5. **Verify.** A reviewer who contributed to neither patch checks both criteria against B. The server keeps both submissions and verdicts. Passing QA grants no permission to commit, merge or deploy.
+
+An illustrative rework assignment might look like this.
+
 ```json
 {
-  "status": "healthy",
-  "service": "headless-pm-api", 
-  "version": "1.0.0",
-  "database": "healthy",
-  "dashboard": "running",
-  "timestamp": "2024-12-14T10:30:00Z"
+  "task": 1, "responsibility": "developer", "run_id": "run-42",
+  "instructions": "developer@3", "context": "membership/invitations",
+  "criteria": ["Cancel pending invitations", "Preserve accepted invitations"],
+  "artifact": "patch-A", "feedback": "Accepted invitations can still be cancelled",
+  "actions": ["get_context", "report_progress", "report_blocker", "complete_assignment"],
+  "claim_token": "<opaque>", "expires_at": "2027-01-15T10:30:00Z"
 }
 ```
 
-**Dashboard Status Values:**
-- `running` - Dashboard process active and healthy
-- `stopped` - Dashboard not running (expected if DASHBOARD_PORT unset)
+An empty queue returns immediately and the session ends.
 
-### Updates
-- `GET /api/v1/changes` - Poll changes since timestamp
-- `GET /api/v1/changelog` - Get recent activity
-
-## ❗ Troubleshooting
-
-- Address already in use (EADDRINUSE), e.g. port 3001 or 6969
-  - Run `./start.sh --kill` and confirm when prompted, or
-  - Change the port in `.env` (`DASHBOARD_PORT`, `SERVICE_PORT`, `MCP_PORT`).
-- Dashboard doesn’t start
-  - Ensure Node.js v18+ is installed (`node -v`), and install deps in `dashboard/` with `npm install`.
-  - If a port is busy and you declined to free it, the script will skip the dashboard.
-
-## 📚 Documentation
-
-### User Guides
-- **[TESTING_MCP_INTEGRATION.md](docs/TESTING_MCP_INTEGRATION.md)** - Complete guide to testing MCP integration with Claude Code
-- **[API_TASK_MANAGEMENT_REFERENCE.md](docs/API_TASK_MANAGEMENT_REFERENCE.md)** - API endpoints reference
-- **[TASK_STATUS_GUIDE.md](docs/TASK_STATUS_GUIDE.md)** - Task lifecycle and status workflows
-- **[SAMPLE_AGENT_WORKFLOW.md](docs/SAMPLE_AGENT_WORKFLOW.md)** - Example agent workflows
-- **[JSON_ESCAPING_GUIDE.md](docs/JSON_ESCAPING_GUIDE.md)** - JSON escaping for API calls
-- **[STATUS_FLOW_DIAGRAM.md](docs/STATUS_FLOW_DIAGRAM.md)** - Visual task status flow
-
-### Development References
-- **[MCP API Migration Guide](docs/development/MCP_API_MIGRATION.md)** - Complete MCP SDK v1.15.0 migration documentation
-- **[Maintainer Code Review](docs/development/MAINTAINER_REVIEW.md)** - Line-by-line code quality review
-- **[Documentation Quality Control](docs/DOCUMENTATION_QUALITY_CONTROL.md)** - Quality control procedures
-
-### Testing & Demos
-- **[UV Installation & Demo Guide](docs/testing/UV_INSTALLATION_DEMO.md)** - UV installation and end-to-end testing
-- **[Dashboard Documentation](docs/dashboard/)** - Web dashboard setup and usage
-
-## 🐍 Python Client Helper
-
-The `agents/client/headless_pm_client.py` provides a complete command-line interface to the API:
-
-```bash
-# Basic usage
-./agents/client/headless_pm_client.py --help
-
-# Example commands
-./agents/client/headless_pm_client.py register --agent-id "dev_001" --role "backend_dev" --skill-level "senior"
-./agents/client/headless_pm_client.py epics create --name "User Authentication" --description "Implement auth system"
-./agents/client/headless_pm_client.py tasks next
-./agents/client/headless_pm_client.py tasks lock --task-id 123
-./agents/client/headless_pm_client.py documents create --content "Completed auth module @architect please review"
+```json
+{"run_id": "run-43", "status": "idle"}
 ```
 
-Features:
-- Automatic `.env` file loading
-- Comprehensive help with agent instructions
-- Support for all API endpoints
-- Service management commands
-- Document and mention handling
+Headless PM will store versioned instructions, decisions, checkpoints, review findings and evidence. Repository rules still apply. Code lives in the repository or an approved patch store, with an immutable reference on the submission. If a replacement cannot retrieve the work, it reports a blocker for the PM.
 
-## 🤖 MCP Server Integration
+### Pilot checklist · planned, unverified
 
-Headless PM includes a Model Context Protocol (MCP) server for Claude Code integration:
+1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The v1 startup steps only provide the baseline. Identity provisioning, v2 MCP configuration and claim recovery still need implementation.
+2. **Connect manually.** Provision distinct PM, developer and QA credentials with minimum grants. Configure each client's MCP connection to the pilot instance. Check tool discovery, run the shared prompt once per identity and verify that an empty queue exits and a repeated run ID returns the same outcome.
+3. **Schedule locally.** In [Codex](https://developers.openai.com/codex/app/automations/) create a standalone scheduled task for the local project. In [Claude Code Desktop](https://code.claude.com/docs/en/desktop-scheduled-tasks) choose a local scheduled task and the project folder. Use the same prompt and choose a cadence for each. Keep the machine awake and the apps open. Verify repository access, MCP permissions and artifact retrieval in real unattended runs.
+4. **Monitor and recover.** Compare client run histories with the server's last contact, owner, claim expiry and checkpoint. Track idle cost and handoff delay. After a missed run, check connectivity and permissions, then request current work once. After expiry, resume from the saved checkpoint. Escalate missing work or a missing independent reviewer to the PM.
+5. **Pause safely.** Pause both schedules and account for active claims before changing writers. Stop on duplicate ownership, lost work, inaccessible patches or bypassed approvals.
 
-### Installation for Claude Code
-```bash
-# Run the installation script
-./agents/claude/install_client.sh
+## Moving an existing project
 
-# Or manually add to Claude Code settings:
-# The script will provide the configuration to add
-```
+**Stay on v1 during development.** Keep your queue, role files and workers running. Inventory scripts, schedules, active locks and workspaces. Back up the database and configuration and test a restore separately.
 
-### MCP Features
-- **Multi-Client Coordination**: Multiple Claude Code instances can safely connect to the same API
-- **Auto-Discovery**: Connection-first pattern tries existing APIs before starting new ones  
-- **Reference Counting**: API remains running as long as any MCP client is connected
-- **Process Safety**: Only the client that started an API can terminate it (preserves existing APIs)
-- Natural language task management
-- Automatic agent registration (connection type: "mcp")
-- Token usage tracking
-- Multiple transport protocols (HTTP, SSE, WebSocket, STDIO)
-- Cross-platform file coordination with atomic operations
+| At an approved cutover | What to do |
+| --- | --- |
+| Project history | Preserve IDs, hierarchy, comments, documents, mentions, evaluations and changelog. Reconcile counts and owners. |
+| Roles and work in progress | Map frontend/backend to developer skills. Review architect and privileged grants manually. Keep pending work gated, `created` ready and `dev_done` awaiting QA. Inspect `under_work` with its owners. Preserve historical milestones without inferring review evidence. |
+| Writers | Pause old loops, tmux workers and scripts, drain locks and reconcile artifacts before enabling v2 schedules. Retire copied prompts and adapters only after their consumers migrate. |
 
-### Multi-Client Behavior
+**Rollback** — Freeze writes and pause schedules. Export v2 history and artifacts, reconcile all new work against a separate restored v1 backup, then verify counts, owners and evidence before resuming the v1 application and workers. Leave unresolved tasks paused.
 
-**Multiple Clients Scenario**:
-```bash
-# Terminal 1: First Claude Code instance
-claude  # Starts API if none exists
-
-# Terminal 2: Second Claude Code instance  
-claude  # Connects to existing API, no new process started
-
-# When Terminal 1 exits: API continues for Terminal 2
-# When Terminal 2 exits: API shuts down (last client)
-```
-
-**Pre-existing API Scenario**:
-```bash
-# Terminal 1: Start API manually
-headless-pm &
-
-# Terminal 2: Claude Code connects  
-claude  # Connects to existing API
-
-# When Claude exits: API remains running (not started by MCP)
-```
-
-### Environment Variables
-- `HEADLESS_PM_NO_AUTOSTART`: Skip auto-start, connection-only mode
-- `HEADLESS_PM_COMMAND`: Override command discovery  
-- `HEADLESS_PM_DIR`: Set working directory for API processes
-- `HEADLESS_PM_URL`: API base URL (overrides default, e.g., http://localhost:6969)
-- `SERVICE_PORT`: API port (default: 6969)
-
-### Using MCP Commands
-Once installed in Claude Code, you can use natural language:
-- "Show me the next task"
-- "Create an epic for authentication"
-- "Update task 123 status to dev_done"
-- "Send a message mentioning @architect"
-
-## 🎯 Task Workflows
-
-### Epic → Feature → Task Hierarchy
-```
-Epic: "User Authentication System"
-├── Feature: "Login/Logout"
-│   ├── Task: "Create login API endpoint"
-│   ├── Task: "Build login UI component"
-│   └── Task: "Add session management"
-└── Feature: "Password Reset"
-    ├── Task: "Email service integration"
-    └── Task: "Reset flow implementation"
-```
-
-### Major Tasks (Feature Development)
-```bash
-git checkout -b feature/task-name
-# ... development work ...
-git push origin feature/task-name
-# Create PR for review
-```
-
-### Minor Tasks (Bug Fixes, Config)
-```bash
-git checkout main
-# ... quick changes ...
-git commit -m "fix: description"
-git push origin main
-```
-
-## 🧪 Testing
-
-**Always use Claude virtual environment for testing:**
-
-```bash
-source claude_venv/bin/activate
-
-# Run tests
-python -m pytest tests/ -v
-
-# Run with coverage (if additional tests are added)
-python -m pytest --cov=src --cov-report=term-missing
-```
-
-**Current Test Status:**
-- Client integration tests implemented
-- Additional test coverage planned for API endpoints and models
-
-## 🛠️ CLI Commands
-
-### Project Management
-```bash
-python -m src.cli.main status     # Project overview
-python -m src.cli.main tasks      # List tasks
-python -m src.cli.main agents     # Show agents
-python -m src.cli.main services   # Service status
-python -m src.cli.main documents  # Recent documents
-python -m src.cli.main dashboard  # Real-time monitoring
-```
-
-### Database Management
-```bash
-python -m src.cli.main init   # Create database tables
-python -m src.cli.main reset  # Reset all data
-python -m src.cli.main seed   # Add sample data
-```
-
-### Database Migrations
-```bash
-# Run migrations manually (if needed)
-python migrations/migrate_connection_type.py
-python migrations/migrate_service_ping.py
-python migrations/migrate_to_text_columns.py
-```
-
-**Note**: For the current version, you may need to drop and recreate tables. Future versions will support seamless migrations.
-
-## 📁 Project Structure
-
-```
-headless-pm/
-├── src/
-│   ├── api/                 # FastAPI routes and schemas
-│   ├── models/             # SQLModel database models
-│   ├── services/           # Business logic and utilities
-│   ├── cli/               # Command-line interface
-│   ├── mcp/               # MCP server implementation
-│   └── main.py            # FastAPI application
-├── tests/                 # Test suite
-├── migrations/            # Database migration scripts
-├── agent_instructions/    # Role-specific agent guides
-├── agents/               # Agent tools and installers
-├── examples/             # Sample workflows and demos
-├── setup/               # Installation and setup scripts
-├── docs/               # Project documentation
-└── agents/
-    └── client/
-        └── headless_pm_client.py  # Python CLI client
-```
-
-## 🤖 Agent Roles
-
-- **Architect** - System design and task evaluation
-- **Project Manager** - Task creation and coordination
-- **Frontend Developer** - UI/UX implementation
-- **Backend Developer** - API and service development
-- **QA Engineer** - Testing and quality assurance
-
-Each role has detailed instructions in `/agent_instructions/` with:
-- Role responsibilities
-- Git workflow guidance
-- Communication patterns
-- Tool usage examples
-
-## 🔧 Technology Stack
-
-- **FastAPI** - Modern Python web framework
-- **SQLModel** - SQLAlchemy + Pydantic ORM
-- **SQLite/MySQL** - Database options
-- **Pydantic** - Data validation and serialization
-- **Typer** - CLI framework
-- **Rich** - Terminal formatting
-- **Pytest** - Testing framework
-
-## 📚 Documentation
-
-- **[CLAUDE.md](CLAUDE.md)** - Claude Code specific guidance
-- **[PROJECT_BRIEF.md](PROJECT_BRIEF.md)** - Detailed system overview
-- **[IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md)** - Development patterns
-- **[SAMPLE_AGENT_WORKFLOW.md](docs/SAMPLE_AGENT_WORKFLOW.md)** - Usage examples
-- **[Agent Instructions](agent_instructions/)** - Role-specific guides
-
-## 🚦 Getting Started for Agents
-
-1. **Register** your agent with role and skill level
-2. **Get context** to understand the project setup
-3. **Poll for tasks** using `/api/v1/tasks/next`
-4. **Lock tasks** before starting work
-5. **Update status** as you progress
-6. **Communicate** via documents with @mentions
-7. **Follow Git workflows** based on task complexity
-
-## 🔍 Example Agent Workflow
-
-```python
-# See examples/agent_workflow_example.py for complete implementation
-agent = HeadlessPMAgent("frontend_dev_001", "frontend_dev", "senior")
-agent.register()
-task = agent.get_next_task()
-if task:
-    agent.lock_task(task['id'])
-    agent.update_task_status(task['id'], "under_work")
-    # ... do work ...
-    agent.update_task_status(task['id'], "dev_done")
-```
-
-## Testimonials
-- "The headless PM system is working excellently for task management and continuous workflow!" —— Claude Code (spotaneous comment after completing a task)
-- "Very interesting." —— Nameless Reddit user
-- "Doesn't work for me." —— Another nameless Reddit user
-- "I don't like Python." —— Yet another nameless Reddit user
-- "The Headless PM system keeps me continuously productive - I register once and automatically receive tasks matching my skills, with no downtime between assignments. The built-in polling and status tracking means I stay engaged with meaningful work while the system handles task distribution efficiently." --- Claude Code (when asked about using Headless PM)
-
-## 🧪 Testing
-
-### Running Tests
-
-Use the universal test runner that automatically selects the correct environment:
-```bash
-./run_tests.sh
-```
-
-Or manually:
-```bash
-# Activate the appropriate venv for your platform
-source venv/bin/activate      # ARM64 (native Mac)
-# or
-source claude_venv/bin/activate  # x86_64 (Claude Code)
-
-# Run all tests
-python -m pytest tests/
-
-# Run with coverage
-python -m pytest --cov=src --cov-report=term-missing
-
-# Run specific test file
-python -m pytest tests/unit/test_api_routes.py -v
-```
-
-### Test Structure
-- `tests/unit/` - Unit tests with real integration (no mocking)
-- `tests/test_headless_pm_client.py` - Integration tests for the client
-- All tests use file-based SQLite for proper transaction handling
-- 100% of tests passing on both platforms
-
-## 🤝 Contributing
-
-1. Follow TDD without mocking things in the UI
-2. Run tests before submitting changes
-3. Follow the established patterns in the codebase
-4. Update documentation for new features
-5. Refer to CLAUDE.md for coding guidelines
-
-## 📄 License
-
-MIT License - see LICENSE file for details. @ Timo Railo, 2025
+See the [transition plan](docs/development/V2_TRANSITION_PLAN.md) for phase checks, pilot decisions and release approval. [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
