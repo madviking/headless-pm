@@ -1,6 +1,6 @@
 # v1 baseline for the v2 transition
 
-Recorded 2026-12-17 against [main at 191061a](https://github.com/madviking/headless-pm/tree/191061a615cec89f122efa738f4d9684b0e924e6). This is the starting behavior for [phase 1](V2_TRANSITION_PLAN.md#implementation-sequence-after-the-readme). Keep this snapshot distinct from the current [branch status](../../README.md).
+Recorded 2026-12-17 against [main at 191061a](https://github.com/madviking/headless-pm/tree/191061a615cec89f122efa738f4d9684b0e924e6). This is the starting behavior for [phase 1](V2_TRANSITION_PLAN.md#implementation-order-and-checks). Keep this snapshot distinct from the current [branch status](../../README.md).
 
 ## Repeat the checks
 
@@ -55,6 +55,6 @@ A local checkout survey found eight copies under `headless_pm/headless_pm_client
 | Copied clients, role files and registration/pickup shell scripts | Preserve CLI arguments and JSON output. One variant filters for exact difficulty and `created`, falls back to listing tasks and can discard genuine QA work. |
 | `pm_board.py` | Preserve status filters and task IDs for read-only reporting. |
 | `triage_under_work.py` and `promote_qa_done.py` | These can requeue in-flight work or mark QA work committed. Pause writes before cutover and replace broad status changes with authorized actions. |
-| Role launchers, notification hooks and `start_team_tmux.sh` | Identify the queue and operator, then stop legacy writers before enabling native schedules for that queue. |
+| Role launchers, notification hooks and `start_team_tmux.sh` | Identify the queue and operator, then stop legacy writers before the orchestrator takes over that queue. |
 
 No direct Headless PM reference surfaced in the local Codex automation definitions, Claude scheduled-task instructions or user launch agent files checked. This survey establishes source dependencies only. Active deployments, indirect or remote schedules, owners, live locks and database counts still need confirmation per opted-in deployment. No workers or schedules were changed.

@@ -6,6 +6,7 @@ from src.models.enums import TaskStatus, AgentRole
 from src.api.schemas import EpicCreateRequest, EpicResponse, FeatureCreateRequest, FeatureResponse
 from src.api.dependencies import HTTPException
 from src.services.agent_service import verify_agent_role
+from src.services.task_planning import restrict_legacy_writes
 
 
 def create_epic(request: EpicCreateRequest, agent_id: str, db: Session) -> EpicResponse:
@@ -159,6 +160,7 @@ def delete_epic(epic_id: int, agent_id: str, db: Session) -> dict:
     if not epic:
         raise HTTPException(status_code=404, detail="Epic not found")
     
+    restrict_legacy_writes(db, Task.feature_id.in_(select(Feature.id).where(Feature.epic_id == epic_id)))
     db.delete(epic)
     db.commit()
     
@@ -187,6 +189,7 @@ def delete_feature(feature_id: int, agent_id: str, db: Session) -> dict:
     if not feature:
         raise HTTPException(status_code=404, detail="Feature not found")
     
+    restrict_legacy_writes(db, Task.feature_id == feature_id)
     db.delete(feature)
     db.commit()
     

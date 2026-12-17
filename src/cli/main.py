@@ -9,12 +9,16 @@ from sqlmodel import Session, select
 from tabulate import tabulate
 from datetime import datetime
 import os
+from pathlib import Path
 
 from src.models.database import get_session, create_db_and_tables, engine
 from src.models.models import Agent, Epic, Feature, Task, Service, Document
 from src.models.enums import TaskStatus, AgentRole, DifficultyLevel
 from src.models.document_enums import DocumentType, ServiceStatus
-from src.models.identity import Responsibility
+from src.models.identity import IdentityResponsibility, Responsibility
+from src.services.assignment_context import (
+    ContextPolicyInput, publish_instructions, set_task_context,
+)
 from src.services.identity_service import issue_credential, revoke_credential
 
 app = typer.Typer(help="Headless PM - Project Management for LLM Agents")
@@ -331,7 +335,7 @@ def seed():
 @app.command("issue-credential")
 def issue(
     identity: str,
-    responsibility: list[Responsibility] = typer.Option([], help="Repeat to add responsibility grants."),
+    responsibility: list[IdentityResponsibility] = typer.Option([], help="Repeat to add compatible responsibility grants."),
     legacy_agent_id: Optional[str] = typer.Option(None, help="Link an existing v1 agent on first issuance."),
 ):
     """Issue a v2 credential from the local database."""
@@ -353,6 +357,29 @@ def revoke(credential_id: str):
         except ValueError as error:
             raise typer.BadParameter(str(error)) from error
     typer.echo("Credential revoked.")
+
+
+@app.command("publish-instructions")
+def publish_instruction_version(responsibility: Responsibility, version: int, source: Path):
+    """Publish a new immutable responsibility instruction version from a UTF-8 file."""
+    with Session(engine) as session:
+        try:
+            publish_instructions(session, responsibility, version, source.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise typer.BadParameter(str(error)) from error
+    typer.echo("Instruction version published.")
+
+
+@app.command("set-task-context")
+def configure_task_context(task_id: int, responsibility: Responsibility, source: Path):
+    """Configure a task stage from a UTF-8 JSON file."""
+    with Session(engine) as session:
+        try:
+            policy = ContextPolicyInput.model_validate_json(source.read_bytes())
+            set_task_context(session, task_id, responsibility, policy)
+        except (OSError, ValueError) as error:
+            raise typer.BadParameter(str(error)) from error
+    typer.echo("Task context configured.")
 
 
 @app.command()

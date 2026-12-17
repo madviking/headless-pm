@@ -20,6 +20,9 @@ from src.api.document_routes import router as document_router
 from src.api.service_routes import router as service_router
 from src.api.mention_routes import router as mention_router
 from src.api.identity_routes import router as identity_router
+from src.api.orchestrator_routes import router as orchestrator_router
+from src.api.assignment_context_routes import router as assignment_context_router
+from src.api.task_planning_routes import router as task_planning_router
 from src.api.changes_routes import router as changes_router
 from src.services.health_checker import health_checker
 
@@ -247,6 +250,9 @@ app.include_router(service_router)
 app.include_router(mention_router)
 app.include_router(changes_router)
 app.include_router(identity_router)
+app.include_router(orchestrator_router)
+app.include_router(assignment_context_router)
+app.include_router(task_planning_router)
 
 
 @app.get("/", tags=["Root"])

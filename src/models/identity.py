@@ -12,6 +12,13 @@ class Responsibility(str, Enum):
     QA = "qa"
 
 
+class IdentityResponsibility(str, Enum):
+    PM = Responsibility.PM.value
+    DEVELOPER = Responsibility.DEVELOPER.value
+    QA = Responsibility.QA.value
+    ORCHESTRATOR = "orchestrator"
+
+
 class Identity(SQLModel, table=True):
     __tablename__ = "v2_identity"
 
@@ -35,3 +42,10 @@ class ResponsibilityGrant(SQLModel, table=True):
 
     identity_id: int = Field(foreign_key="v2_identity.id", primary_key=True)
     responsibility: Responsibility = Field(primary_key=True)
+
+
+class OrchestratorGrant(SQLModel, table=True):
+    # Keep the existing task responsibility ENUM unchanged on MySQL.
+    __tablename__ = "v2_orchestrator_grant"
+
+    identity_id: int = Field(foreign_key="v2_identity.id", primary_key=True)

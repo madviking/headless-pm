@@ -2,6 +2,7 @@ from sqlmodel import SQLModel, Field, Relationship, JSON, Column
 from sqlalchemy import Text
 from typing import Optional, List, Dict, Any
 from datetime import datetime
+from .assignment_context import TaskContextPolicy
 from .enums import TaskStatus, AgentRole, DifficultyLevel, TaskComplexity, ConnectionType
 from .document_enums import DocumentType, ServiceStatus
 from .sa_types import EnumValueString
@@ -60,6 +61,7 @@ class Task(SQLModel, table=True):
     evaluations: List["TaskEvaluation"] = Relationship(back_populates="task", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
     changelogs: List["Changelog"] = Relationship(back_populates="task", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
     mentions: List["Mention"] = Relationship(back_populates="task", sa_relationship_kwargs={"cascade": "all, delete-orphan"})
+    context_policies: List[TaskContextPolicy] = Relationship(cascade_delete=True)
 
 class TaskEvaluation(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)

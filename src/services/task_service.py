@@ -7,6 +7,7 @@ from src.models.models import Agent, Task, Feature
 from src.models.enums import TaskStatus, AgentRole, DifficultyLevel
 from src.api.schemas import TaskResponse
 from src.models.database import engine
+from src.services.task_planning import managed_task
 
 
 def cleanup_stale_locks(db: Session, stale_threshold_minutes: int = 30) -> int:
@@ -20,6 +21,7 @@ def cleanup_stale_locks(db: Session, stale_threshold_minutes: int = 30) -> int:
     stale_locked_tasks = db.exec(
         select(Task).join(Agent, Task.locked_by_id == Agent.id).where(
             Task.locked_by_id.isnot(None),
+            ~managed_task(),
             Agent.last_seen < cutoff_time
         )
     ).all()
@@ -92,7 +94,7 @@ def get_next_task_for_agent(agent: Agent, db: Session) -> Optional[TaskResponse]
             )
     
     # Get oldest unlocked task
-    task = db.exec(query.order_by(Task.created_at)).first()
+    task = db.exec(query.where(~managed_task()).order_by(Task.created_at)).first()
     
     if task:
         feature = task.feature or db.get(Feature, task.feature_id)

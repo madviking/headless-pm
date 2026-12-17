@@ -53,6 +53,8 @@ def clients(monkeypatch):
                 )
             response.raise_for_status()
             result = response.json()["result"]
+            if result.get("isError"):
+                return result
             return json.loads(result["content"][0]["text"])
 
         def send(_session, prepared, **_kwargs):
@@ -126,21 +128,18 @@ def test_v1_streamable_mcp_reports_invalid_pickup_as_idle(clients):
 
 
 @pytest.mark.parametrize(
-    ("tool", "method", "suffix", "data", "reported"),
+    ("tool", "method", "suffix", "data"),
     [
-        ("lock_task", "POST", "lock", {}, {"locked_by": "developer"}),
+        ("lock_task", "POST", "lock", {}),
         (
             "update_task_status",
             "PUT",
             "status",
             {"status": "dev_done", "notes": "Checks passed"},
-            {"status": "dev_done"},
         ),
     ],
 )
-def test_v1_streamable_mcp_reports_rejected_write_as_success(
-    clients, tool, method, suffix, data, reported
-):
+def test_v1_streamable_mcp_reports_rejected_write(clients, tool, method, suffix, data):
     def respond(request):
         assert request.method == method
         assert request.url.path == f"/api/v1/tasks/42/{suffix}"
@@ -153,13 +152,11 @@ def test_v1_streamable_mcp_reports_rejected_write_as_success(
         getattr(python, tool)(task_id=42, agent_id="developer", **data)
     assert failure.value.code == 1
 
-    assert asyncio.run(mcp(tool, {"task_id": 42, **data})) == {
-        "success": True,
-        "task_id": 42,
-        **reported,
-    }
+    result = asyncio.run(mcp(tool, {"task_id": 42, **data}))
+    assert result["isError"]
+    assert "409 Conflict" in result["content"][0]["text"]
     python_request, mcp_request = captured
     assert dict(python_request.url.params) == {"agent_id": "developer"}
     assert json.loads(python_request.content or b"{}") == data
-    assert dict(mcp_request.url.params) == {}
-    assert json.loads(mcp_request.content) == {"agent_id": "developer", **data}
+    assert dict(mcp_request.url.params) == {"agent_id": "developer"}
+    assert json.loads(mcp_request.content or b"{}") == data

@@ -28,8 +28,7 @@ def engine(request, tmp_path):
     engine = create_engine(url)
     try:
         assert not inspect(engine).get_table_names(), "Identity tests require an empty database."
-        added = [table.__table__ for table in (Identity, Credential, ResponsibilityGrant)]
-        legacy_tables = [table for table in SQLModel.metadata.sorted_tables if table not in added]
+        legacy_tables = [table for table in SQLModel.metadata.sorted_tables if not table.name.startswith("v2_")]
         try:
             SQLModel.metadata.create_all(engine, tables=legacy_tables)
             with Session(engine) as db:

@@ -13,6 +13,7 @@ from src.api.schemas import (
 from src.api.dependencies import HTTPException
 from src.services.mention_service import create_mentions_for_task
 from src.services.task_service import get_next_task_for_agent
+from src.services.task_planning import restrict_legacy_writes
 
 
 def _raise_actionable_mysql_enum_error(exc: DataError) -> None:
@@ -175,7 +176,7 @@ def lock_task(task_id: int, agent_id: str, db: Session) -> TaskResponse:
         HTTPException: If task not found, already locked, or agent not found
     """
     # Get task
-    task = db.get(Task, task_id)
+    task = next(iter(restrict_legacy_writes(db, Task.id == task_id)), None)
     if not task:
         raise HTTPException(
             status_code=404, 
@@ -247,7 +248,7 @@ def update_task_status(
         HTTPException: If task or agent not found
     """
     # Get task
-    task = db.get(Task, task_id)
+    task = next(iter(restrict_legacy_writes(db, Task.id == task_id)), None)
     if not task:
         raise HTTPException(
             status_code=404, 
@@ -360,7 +361,7 @@ def add_task_comment(task_id: int, request: TaskCommentRequest, agent_id: str, d
         HTTPException: If task not found
     """
     # Get task
-    task = db.get(Task, task_id)
+    task = next(iter(restrict_legacy_writes(db, Task.id == task_id)), None)
     if not task:
         raise HTTPException(
             status_code=404, 
@@ -403,7 +404,7 @@ def delete_task(task_id: int, agent_id: str, db: Session) -> dict:
     # Verify agent is PM
     verify_agent_role(agent_id, [AgentRole.PM], db)
     
-    task = db.exec(select(Task).where(Task.id == task_id)).first()
+    task = next(iter(restrict_legacy_writes(db, Task.id == task_id)), None)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     

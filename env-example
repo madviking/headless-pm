@@ -22,6 +22,11 @@ ENVIRONMENT=development
 API_RATE_LIMIT=100
 API_RATE_LIMIT_PERIOD=60
 
+# v2 matching of PM model requirements against the orchestrator's advertised inventory
+MODEL_CAPABILITY_ENABLED=true
+# Require a plain-language proof request when releasing a v2 task
+PROOFS_ENABLED=true
+
 SERVICE_PORT=6969
 MCP_PORT=6968
 SERVICER_HOST=localhost

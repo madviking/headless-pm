@@ -7,21 +7,33 @@ This changelog follows a simple, human-curated format grouped by date and change
 ## 2026-12-17
 
 - Added
+  - Added plain-language proof requests to v2 PM plans and eligible task context. `PROOFS_ENABLED` defaults to on and requires a request at release independently of model matching.
+  - Added optional PM capability and reasoning requirements per developer and QA stage. The credential-scoped orchestrator can check its available models and see why a requirement has no match.
+  - Added an exclusive v2 orchestrator grant and credential-scoped REST inventory for launchable models, supported reasoning efforts and available concurrency. Session refreshes renew a five-minute lifetime.
+  - Added credential-scoped v2 planning with priority, prerequisites, release readiness, revision checks and blockers. Legacy writers reject changes to managed tasks and protected prerequisites.
+  - Added versioned v2 role instructions, server-managed skills and a read-only task context endpoint with acceptance criteria and references.
   - Added local provisioning and revocation for v2 credentials, with server-managed identities and responsibility grants exposed through the v2 identity endpoint. Existing v1 agent IDs and client workflows are preserved.
   - Captured v1 task handoffs, idle polling and differences between the Python client and Streamable HTTP MCP in [baseline tests and a migration inventory](docs/development/V1_BASELINE.md).
   - Added [one-click MCP setup](README.md#connect-codex-and-claude-code-in-one-step) for Codex and Claude Code on `v2`. It checks the running local API, keeps keys in the checkout and preserves existing connections.
   - Added stdio MCP tools to list and create epics and features so a PM can build a project backlog without switching clients.
 
 - Fixed
+  - HTTP and Streamable HTTP MCP now send the registered agent in the query for task lock and status calls, and surface rejected writes as errors.
   - Stdio MCP task operations now use the registered identity and v1 task fields, report failed calls as errors and return immediately on an empty queue.
   - Corrected stdio resource reads, document authorship, mentions, service ownership and change polling for the current API.
 
 - Breaking Changes
+  - With the default v2 proof setting, releasing a pending plan requires a nonblank `proof_request`. Save the request on the plan before release, or set `PROOFS_ENABLED=false` for projects that allow releases without one.
+  - Experimental v2 task context no longer accepts skill lists or returns skills, legacy role or difficulty. Remove `required_skills` from context JSON and use PM model requirements in place of `set-identity-skills`. Historical records and the v1 contract are preserved.
   - Stdio `create_task` now requires `feature_id`, `branch`, `target_role` and `difficulty` alongside title and description. Replace the former `role` and `skill_level` fields and refresh cached tool schemas. The REST API and Python CLI are unchanged.
   - Register before using identity-dependent tools. Supply `since_timestamp` to `poll_changes`, omit `status` from `send_heartbeat` and use a v1 document type such as `update` instead of `note`.
 
 - Documentation
-  - Added the [Headless PM v2 transition plan](docs/development/V2_TRANSITION_PLAN.md). Work on the separate `v2` branch starts with a README rewrite and proceeds through a scheduled-agent pilot, migration and release review.
+  - Added a [core build guide](docs/development/CORE_BUILD.md) for continuing across handoffs, independent reviews and scoped corrections with separate PM release decisions.
+  - Revised the [transition plan](docs/development/V2_TRANSITION_PLAN.md) around a dedicated orchestrator, model requirements, proof files or links, and per-contribution ratings. Added a [first-session guide](docs/development/FIRST_ORCHESTRATION.md) for the existing v1 board.
+  - Explained how [task context and targeted documentation](README.md#documentation-belongs-with-the-task) can reduce repeated searches and how to compare token usage across a complete handoff.
+  - Made MCP the primary connection in the [v2 README](README.md#why-v2-exists) and explained how child sessions, server-assigned responsibilities and independent QA will let work continue across sessions.
+  - Added the [Headless PM v2 transition plan](docs/development/V2_TRANSITION_PLAN.md). Work on the separate `v2` branch starts with a README rewrite and proceeds through an orchestration pilot, migration and release review.
   - Rewrote the [README](README.md) with a working v1 task walkthrough, current MCP limitations and a separate guide to the planned v2 handoff, pilot and rollback.
 
 ## 2026-02-04

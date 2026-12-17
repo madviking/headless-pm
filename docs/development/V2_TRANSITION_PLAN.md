@@ -1,117 +1,112 @@
 # Headless PM v2 transition plan
 
-**Status** — Proposed · 2026-12-17
+**Revised 2026-12-17 · Integration branch `v2` · Pilot preparation**
 
-**Integration branch** — `v2` · Keep separate from `main` until the release checklist passes and Timo approves the merge.
+A PM decides what work is ready. A separate orchestrator opens **one session** and launches a child only when the board has eligible work. The child gets its assignment from Headless PM through MCP. The board keeps enough information for a new session to recover without reading the old chat.
 
-Headless PM should remember the work even when every agent session has ended. Codex and Claude Code decide when to run. Headless PM decides what each authenticated agent may do, supplies the context, and records the result. A new session should be able to continue without the previous chat or terminal.
+[Core build guide](CORE_BUILD.md) · [First orchestration session](FIRST_ORCHESTRATION.md) · [Current setup and v1 walkthrough](../../README.md) · [Baseline and migration inventory](V1_BASELINE.md)
 
-## 0. Start with the README on `v2`
+## Where we are
 
-Create a new branch named exactly `v2` from the agreed stable `main` revision. **The first change on `v2` is a rewrite of the [README](../../README.md)**, with the accompanying changelog entry. Review that change before starting implementation. Target all subsequent transition work at `v2`. Keep the working v1 setup and its documentation available on `main` throughout development.
+The README landed first on `v2` at `dc8a66a`, followed by the reviewed v1 baseline at `1d9b3ee`. Keep `main` available for v1. The development board runs the v1 API on isolated SQLite. Its MCP tools support planning, explicit locks, status updates and documents. The branch also contains early v2 identity, task context and planning work. The live board does not enforce the proposed v2 contracts below.
 
-Write the README for someone connecting their first project today. Use it as the walkthrough that the pilot must eventually pass.
+The five-minute experiment demonstrated pickup and overlap handling, but idle checks opened redundant chats. Retire that experiment. Use native delegation and completion events in a single active session. When nothing is running or eligible, report idle and end. Resume explicitly from the board. No observer, tmux supervisor, timer or permanent background agent is required. Manual MCP participation remains supported.
 
-1. **Start with the product and its status.** Explain what Headless PM coordinates, who it serves, and which branch to use for a working installation. Label each v2 feature as planned, available for testing, or verified. Keep runnable instructions separate from design examples.
-2. **Show how it works today.** Walk through the current API, dashboard, Python client, copied role files, PM release of pending work and waiting for the next task. Link to a preserved v1 quick start. Describe the limitations of each current MCP entry point.
-3. **Show what changes in v2.** Follow one task through planning, implementation, rejection, correction and independent verification. Show the exact shared schedule prompt, an assignment and an idle result. Explain where instructions, work products and review evidence live.
-4. **Give operators a setup and recovery path.** Cover server startup, identity provisioning, MCP connection, a manual test run, native scheduling in each client, monitoring, missed runs, pausing and rollback. Flag any step that cannot yet be tested.
-5. **Give existing users a migration map.** Identify what they can keep, what to stop and when, and how to return to v1. Link here for rollout details.
+## Four separate responsibilities
 
-**Exit check** — A reader can distinguish the working v1 path from the v2 proposal, explain who schedules and assigns work, and find the next step for their branch. Update the README with every milestone. Before release, repeat its setup from a clean environment on both clients.
+| Identity | Owns | Boundary |
+| --- | --- | --- |
+| PM | Scope, priority, dependencies, acceptance criteria, proof request, model requirements, release and blocker decisions | Cannot launch, dispatch or give private directions to workers. Changes go on the board. |
+| Orchestrator | Advertise available models, select a compatible model, reserve work, launch and wait for children, reconcile execution history | Cannot plan, release, edit scope, implement, review or rate work. Receives only dispatch metadata. |
+| Developer | Retrieve scoped instructions, implement, test, checkpoint and submit a change with proof | Cannot delegate, release work or approve contributions. |
+| QA | Inspect the precise submission, verify criteria and proof, record findings, verdict and developer rating | Cannot implement corrections or review work it contributed to. |
 
-## What changes
+Use separate identities and sessions for PM and orchestrator. Reject combined grants, including incremental changes. Assign each worker one responsibility per run. Filter MCP discovery and enforce the same checks in the service layer for REST, CLI, dashboard and every MCP transport. Restrict child launching to the orchestrator where the host permits it. Record any host limitation. A hidden tool or a prompt alone cannot enforce permissions.
 
-| Today | v2 direction |
-|---|---|
-| Agents register a role and seniority. Local role files tell them how to behave. | The server recognizes an identity, checks permissions and capabilities, then assigns a responsibility for this run. |
-| Long-lived sessions, external tmux or polling setups, and a task request that can wait three minutes | Native scheduled runs request work once and exit when idle. No terminal supervisor or keep-alive prompt is required. |
-| Separate task discovery and locking, followed by general status updates | One atomic claim and explicit actions validated by the server, including dashboard actions |
-| Python client and multiple MCP implementations with different request formats | One MCP tool implementation over a shared Python API client, with a thin CLI for scripts and diagnostics |
-| Frontend, backend, architect and seniority determine eligibility | PM, developer and QA define responsibility. Skills such as frontend, architecture and browser testing guide matching. |
+## Two project switches
 
-Keep the REST API, dashboard, epic → feature → task hierarchy, documents, comments, mentions and history. Retain the local administration commands used by [start.sh](../../start.sh). Defer cloud execution, event triggers and provider-specific routing until the local workflow works reliably.
+```ini
+MODEL_CAPABILITY_ENABLED=true
+PROOFS_ENABLED=true
+```
 
-## A scheduled run
+These settings default to on and work independently. Identity, ownership, reviewer independence and history apply in all four combinations. The SQLite planning and context tests cover all four combinations. Submission and review checks still need the same coverage.
 
-Configure the project, credentials and schedule once per agent installation. Use the same prompt in both clients.
+**Model capability.** The PM specifies the minimum capability and requested reasoning effort for a stage. Operators map available models to ordered capability levels. The orchestrator advertises what it can actually launch and chooses a qualifying model that supports the effort. Prefer the least expensive suitable option when cost is known. Surface an unmet requirement to the PM without silently downgrading. When disabled, omit the requirement and use an available authorized model. Record actual model use either way.
 
-> Connect to Headless PM and request one assignment. If idle, exit. Otherwise follow the assignment and repository instructions, record progress and evidence, then submit the result or report a blocker. End the run.
+On `v2`, the PM plan supports separate developer and QA requirements. The [REST model check](../../README.md#match-models-for-a-released-stage) reads the requesting orchestrator's current session inventory and returns compatible options or a reason for no match. The orchestrator reports unmet requirements to the PM. Atomic reservation and actual execution attribution are later milestones. Historical skills, roles and seniority remain available for audit. Frontend and backend work can be described in the task.
 
-1. The server derives a stable identity from the credential. The client supplies a unique run ID and its available tools. A schedule grants no additional permissions.
-2. The server checks authorized responsibilities, dependencies, priority and capabilities. It returns one claimed assignment or an immediate idle response. Overlapping runs cannot share a live claim.
-3. The assignment includes the task, responsibility, versioned instructions, acceptance criteria, project context, relevant artifacts, previous feedback, allowed actions and claim expiry. Load larger documents on demand.
-4. The agent records checkpoints, submits evidence or raises a blocker, then exits. The next eligible run can start in a fresh session. The server never depends on a chat transcript for recovery.
+**Proof.** The PM writes one plain-language requirement before release. The developer supplies a file or link with the submission. Headless PM checks presence when enabled, associates the reference with the submission and exposes it to QA and the human on the existing task. QA opens it, verifies that the human can retrieve it and judges it against the request. Report inaccessible proof explicitly. A changed submission needs fresh verification. When disabled, release and submission can omit proof. Keep ordinary acceptance criteria, test results and review records.
 
-Use the local scheduling options documented for [Codex](https://developers.openai.com/codex/app/automations/) and [Claude Code](https://code.claude.com/docs/en/desktop-scheduled-tasks). Plan for the desktop app to be open and the computer awake. Test local MCP access, repository availability and unattended permissions from a real scheduled run in each client. A successful interactive connection alone is insufficient.
+| Example task | PM asks for | Developer delivers |
+| --- | --- | --- |
+| Password reset | Show the mobile error state and desktop confirmation. | A link to both screenshots that the human can open. |
+| Customer activity | Show the JSON produced for the agreed fixture and explain any missing customers. | A file containing the output and explanation. |
 
-Native scheduling still checks for work periodically. Choose cadence per project by measuring idle runs, usage and time between handoffs. Show the last successful contact and flag missed runs. After downtime, the next run reads current server state without replaying every missed interval.
+Reviewers decide whether the evidence is convincing. No proof formats, schemas, validators or project presets to maintain.
 
-## Who decides what
+## One orchestration session
 
-| Responsibility | Work | Server-enforced handoff |
-|---|---|---|
-| PM | Clarify scope, split work, prioritize, define acceptance criteria and resolve blockers | Release a pending task only when its required inputs and dependencies are ready. Keep unclear work pending. |
-| Developer | Design, implement, document and test | Submit the exact change and test evidence for QA. A rejected change returns with findings. |
-| QA | Reproduce and verify the submitted change against each criterion | Pass with evidence or reject with reproducible findings. The implementation author cannot approve their own work. |
+1. **Register.** Authenticate the orchestrator separately. Identify the host, provider, session, available slots, model IDs, capability mappings and supported reasoning efforts. Refresh idempotently and exclude stale sessions. Never advertise capacity that the host cannot supply.
+2. **Reconcile.** Read current reservations, active children, submitted work and blockers. A new session resumes from durable state. Never start a second worker solely because the original chat is missing.
+3. **Dispatch.** Headless PM checks PM release, grants, priority, prerequisites, reviewer independence and enabled requirements. Atomically reserve a stage for one eligible child. Return the assignment ID, role, model constraints and expiry. A reservation carries no worker authority.
+4. **Launch.** Use a fresh child with its own identity and no inherited planning conversation. Supply only the assignment ID and generic bootstrap below. The server verifies the intended identity on claim and returns the role instructions, task, criteria, proof request, project context, precise references, prior feedback and allowed actions.
+5. **Wait and record.** Wait for native child completion. Reconcile outcomes with the board and record the actual contribution. Recover a failed launch through reservation expiry. Dispatch eligible review or rework through the same path. Refer missing input, missing reviewers or incapable hosts to the PM.
+6. **Stop.** End on idle, human decision or the pilot boundary. Do not launch an agent to discover whether work exists.
 
-An operator can pin a responsibility to an identity or allow several. A PM can also work interactively. Frontend and backend are skills, and architectural work can be assigned explicitly. Retire junior, senior and principal as required routing inputs. Preserve the historical values for audit and compatibility.
+> Connect to Headless PM through MCP. Retrieve assignment <assignment ID>. Follow its instructions and the repository rules. Record progress, then submit your result or report a blocker. End this run.
 
-**Example** — The PM releases “Cancel a pending invitation” with two criteria. The developer submits a change and passing tests. QA finds that an accepted invitation can still be cancelled and records the reproduction. A later developer run fixes that case. A different identity verifies both criteria against the new revision. The history retains both submissions and verdicts. Passing QA does not authorize committing, merging or deploying.
+For example, the PM releases “Cancel a pending invitation.” QA finds that submission A also cancels accepted invitations. QA records the failed case on A. The server returns the work for correction. A new developer produces B. An independent reviewer checks both outcomes against B. The human can open both proofs and see which model did each part. Only the PM changes the scope.
 
-## Server and MCP design
+## Execution history and ratings
 
-These are proposed contracts. Start with a single project per existing deployment.
+Keep a separate record for **each contribution**, including planning, dispatch, development, review and correction. A task may involve several models. The orchestrator reports what it launched. The server associates each contribution with the actor and retains previous attempts.
 
-| Proposed tool | Effect |
-|---|---|
-| `get_assignment` | Claim one eligible item atomically or return idle. Retrying the same run ID returns its existing outcome. |
-| `get_context` | Read scoped instructions, decisions, dependencies, checkpoints and evidence. |
-| `report_progress` | Save a checkpoint and renew the current claim during active work. |
-| `report_blocker` | Preserve the current stage, release the claim and put a decision in the PM queue. |
-| `manage_backlog` | Let authorized PMs plan, prioritize, release and unblock work. |
-| `complete_assignment` | Record the submission, release the claim and make the work eligible for QA. |
-| `review_assignment` | Record a verdict against a specific submission and route it to completion or rework. |
+- Link task, stage or part, assignment, attempt, run, actor, orchestrator session when applicable, submission and proof. Include start and finish times, outcome and a concise contribution summary.
+- Distinguish requested capability and effort from observed provider, model and reasoning. Store tokens and cost only when measured. Unknown values stay unknown. A retry of the same event cannot create another contribution.
+- QA rates the developer's contribution on a 1–5 scale with an optional explanation. Tie the rating to the exact execution and submission. Human satisfaction is separate and optional. Preserve reviewer identity, complexity and sample size. A score never substitutes for the verdict.
+- Extend existing task views with proof, model history and ratings. Show first-pass results, rework and measured cost per verified task. Keep unrated work out of score averages. Start with descriptive statistics. No automated routing by subjective score.
 
-### Rules that must survive a restart
+## Proposed MCP and server contracts
 
-- **Identity and permissions.** Bind credentials to server-managed identities. A caller-supplied agent ID, role, dashboard selection or capability cannot grant authority. Apply the same checks to every write path. Keep repository instructions and local permission boundaries in force.
-- **Ownership.** Store the task, stage, run ID, owner, claim token and expiry together. Claim in one database transaction. A repeated mutation with the same request ID must produce one effect. Reject expired tokens and late writes after reassignment, even from the same identity.
-- **Recovery.** On expiry, retain the last checkpoint and make the unfinished stage available again. Preserve work in progress separately from the claim. If a replacement cannot locate the change, surface a blocker instead of silently starting over.
-- **Handoff.** Store an immutable revision or approved patch reference, base revision, test commands, results and known gaps. Verify that QA can retrieve the exact change from a fresh workspace. A local path alone is insufficient across machines. Changing the submission invalidates the previous verdict.
-- **Independence.** Record contributing identities across retries and rework. Exclude them from QA for that task. If no independent reviewer is available, show the unmet requirement to the PM. A different provider can be an optional project policy.
+| Operation | Scope |
+| --- | --- |
+| `manage_backlog` | PM defines, releases, blocks and unblocks work through versioned writes. |
+| `register_orchestrator`, `reserve_assignment`, `record_execution` | Orchestrator refreshes inventory, reserves one eligible stage or receives idle, and reports its own launches and outcomes. |
+| `get_assignment`, `get_context` | Intended child claims the reservation and reads only its assignment and permitted references. |
+| `report_progress`, `report_blocker` | Save a checkpoint and renew the claim, or release it and preserve the stage for a PM decision. |
+| `complete_assignment`, `review_assignment` | Submit a retrievable change or record an independent verdict and rating against that submission. |
 
-## Implementation sequence after the README
+Persist task, stage, run ID, owner, token and expiry transactionally. Reusing the same request ID returns its original outcome. Reject expired, reassigned or late writes even from the same identity. Preserve unfinished work and checkpoints on expiry. Flag missing artifacts instead of guessing. Record every contributor across retries. A verdict on an earlier submission never transfers to a later revision. Passing QA grants no Git or deployment permission.
 
-Each milestone stays on `v2`. Advance when the exit check passes.
+## Implementation order and checks
 
-| Phase | Deliverable | Exit check |
-|---|---|---|
-| 1 · Establish the baseline | Capture v1 behavior in tests. Inventory deployed clients, external scripts and schedules. Map the [current routes](../../src/api/routes.py), [models](../../src/models/models.py) and [MCP tools](../../src/mcp/server.py). | Reproduce task creation, PM release, pickup, locking, status changes and idle behavior. Record discrepancies between transports. |
-| 2 · Move decisions to the server | Add identities, grants, capabilities, versioned role instructions, assignments, checkpoints and review records. Centralize transition checks in the service layer. | Two simultaneous claims produce one owner. Unauthorized release, self-review, stale writes and direct status bypasses fail on SQLite and MySQL. |
-| 3 · Consolidate clients | Extract the shared API client from the [Python helper](../../agents/client/headless_pm_client.py). Expose one MCP tool registry across supported transports and startup paths. Keep CLI compatibility for scripts. Provide one-click local MCP setup for Claude Code and Codex. | Contract tests cover required task fields, agent identity, current statuses, evidence and immediate idle responses. All supported MCP entry points advertise and execute the same tools. Verify setup, repeat setup and removal in both clients without overwriting existing connections. |
-| 4 · Operate from the dashboard | Manage responsibilities and instructions, show ownership, expiry, blocked items, evidence, verdicts and recent runs. Replace unrestricted board moves with permitted actions. | An operator can diagnose a stalled handoff, reassign eligible work and change the next assignment without editing a local prompt. |
-| 5 · Pilot native schedules | Use an isolated project and separate identities. Run manually first, then schedule Codex and Claude Code with the shared prompt. Swap client responsibilities during the pilot. | Complete a rejection and rework cycle across fresh sessions. Test an empty queue, duplicate start, interrupted developer, missed schedule and unavailable reviewer. No tmux or polling script is needed. |
-| 6 · Prepare the release | Rehearse migration and rollback on copied data. Update onboarding, role guides and examples. Identify the owner of each remaining legacy integration. | Present the pilot results, migration report and completed technical checks for the merge decision. |
+Numbers refer to this project's development board. Dependency order takes precedence over numeric ID.
+
+The [core build](CORE_BUILD.md) finishes at the phase 3 acceptance check. At each handoff the orchestrator reconciles work, asks a separate PM to evaluate releases when due and continues through eligible assignments. A child finishing or a queue with no released development tasks is insufficient to declare completion. Keep phases 4–6 separate from the core decision.
+
+| Phase | Board work | Exit check |
+| --- | --- | --- |
+| 0–1 · Baseline | #1–3 preserve v1 documentation and characterize the API and MCP differences. Keep the README current. | A new user can distinguish the working v1 path from a proposed v2 operation. |
+| 2 · Decisions and eligibility | #4–6 cover identity, context and PM planning. #29 adds the separate orchestrator and inventory. #30 replaces skills. #31 adds the proof request. | No cross-role authority. Published instructions remain versioned. Both switches work independently. |
+| 2 · Ownership and handoff | #7 reserves and claims. #8 recovers lost workers. #32 records executions. #9 binds proof, ratings and verdicts. #10 verifies the phase. | Two simultaneous dispatches yield one owner. Unauthorized writes, stale claims and self-review fail on SQLite and MySQL. |
+| 3 · Clients | #11–15 cover one-click setup, hierarchy tools, shared Python client, CLI compatibility and a single scoped MCP registry. | Test actual calls on every supported transport, repeat installation, removal, identity, idle and denied writes. Retain administration commands used by start.sh. |
+| 4 · Existing dashboard | #16–19 and #33 add controls, execution history, proof access and rating summaries to current views. | A human can inspect the proof, diagnose a stalled handoff and reconcile metrics with individual executions. |
+| 5 · Native delegation | #20–23 run an isolated single-session pilot in Codex and Claude Code. Record support and gaps on macOS, Linux and Windows. | Demonstrate idle without launches, duplicate start, interrupted worker, unavailable model or reviewer, rejection, rework and fresh-session recovery. Verify native waiting and permissions. Document manual fallback. |
+| 6 · Release | #24–28 rehearse migration and rollback and present the results to Timo. | Clean onboarding, retained history, verified restore and explicit release decision. |
 
 ## Migration and rollback
 
-Rehearse these steps in isolation on `v2`. After merge and release approval, cut over one opted-in deployment at a time. Retire obsolete loops, role-file installation and redundant MCP adapters only after their users have migrated.
+1. Inventory clients, roles, external scripts, timers, active locks, workspaces and status counts. Back up configuration and data. Restore a separate copy before changing writers. Retain the v1 application.
+2. Migrate additively on copies of SQLite and MySQL. Preserve IDs, hierarchy, comments, documents, evaluations, submissions and history. Review privileged grants explicitly. Route missing model requirements and proof requests for PM review. Never invent historical proof, ratings or model use.
+3. Keep `pending` gated, `created` ready for development and `dev_done` awaiting QA. Inspect `under_work` with its owners. Preserve `qa_done`, `documentation_done` and `committed`. Review `evaluation` and `approved` individually.
+4. Drain legacy writers before enabling orchestration for a queue. Reconcile counts, owners and artifacts. Keep read-only comparison available. Retire integrations only once their users have migrated.
+5. On lost work, duplicate ownership, bypassed approvals or inaccessible submissions, stop dispatch and freeze writes. Export v2 history and artifacts, reconcile against the verified v1 backup on a separate instance and verify counts, owners and evidence before resuming. Leave unresolved work paused.
 
-1. **Prepare a recoverable baseline.** Inventory active locks, task counts by status, identities, external consumers and workspaces. Back up the database and configuration. Verify restoration on a separate instance. Keep the v1 application version available.
-2. **Migrate additively.** Preserve task and agent IDs, hierarchy, comments, documents, evaluations and changelog. Propose developer capability mappings for frontend and backend. Review architect responsibilities and all privileged grants with the operator. Provision distinct credentials before enabling writes.
-3. **Reconcile existing work.** Keep `pending` behind the PM gate, `created` ready for development and `dev_done` awaiting QA. Inspect `under_work` tasks with their owners before resuming. Preserve `qa_done`, `documentation_done` and `committed` milestones. Review legacy `evaluation` and `approved` records individually. Never infer fresh QA evidence from a status alone.
-4. **Switch writers once.** Pause legacy workers and drain live claims. Reconcile counts, owners and artifacts. Enable v2 schedules only after disabling legacy writes for the same queue. Allow read-only comparison during the pilot.
-5. **Roll back on lost work, duplicate ownership, bypassed approvals or inaccessible submissions.** Pause schedules, freeze writes and export the v2 change history and artifacts. Reconcile post-cutover changes against the verified v1 backup on a separate instance. Confirm counts, assignments and evidence before resuming v1. Keep unresolved items paused for an operator.
+## Ready to merge into main
 
-## Ready to merge into `main`
-
-- [ ] A clean installation works from the rewritten README with both Codex and Claude Code.
-- [ ] PM release, independent QA, rejection, rework and recovery pass through MCP and the dashboard. Legacy clients cannot bypass the rules.
-- [ ] SQLite and MySQL migration and rollback rehearsals preserve history and account for every in-flight task.
-- [ ] A fresh session can continue interrupted work and QA can access the submitted change without the developer's chat or workspace.
-- [ ] The pilot records handoff delay, idle-run cost, failed runs, expired claims and duplicate assignments. The operator accepts the cadence and operating cost. No duplicate owners or self-approvals occurred.
-- [ ] Upgrade notes identify breaking changes, supported CLI commands, retired workflows and the recovery procedure. No required consumer depends on a retired path.
-- [ ] Timo reviews the pilot results and explicitly approves merging `v2` into `main`.
-
-**Decisions for the pilot** — Choose the first project, the approved way to share uncommitted changes, schedule cadence and claim duration. Start with independent identities for implementation and QA. Decide after the pilot whether any project also requires different model providers.
+- [ ] Repeat onboarding from a clean README installation with both clients. Document platform gaps, upgrade steps, retired workflows and remaining integration owners.
+- [ ] Verify all four roles, both switches, proof delivery, ratings, rework and recovery through MCP and the dashboard. No legacy write bypasses.
+- [ ] Demonstrate migration and rollback on both databases and account for every in-flight task.
+- [ ] Recover the exact change from a fresh workspace without a developer's chat. Compare handoff delay, failed launches, expiries, duplicate ownership, rework and measured usage.
+- [ ] Timo reviews the evidence and explicitly authorizes merge and each deployment cutover.

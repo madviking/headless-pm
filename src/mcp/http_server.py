@@ -338,9 +338,10 @@ class HTTPMCPServer:
         
         response = await self.client.post(
             f"{self.base_url}/api/v1/tasks/{task_id}/lock",
-            json={"agent_id": agent_id}
+            params={"agent_id": agent_id}
         )
-        
+
+        response.raise_for_status()
         return {"success": True, "task_id": task_id, "locked_by": agent_id}
     
     async def _update_task_status(self, params: Dict[str, Any], session: Dict[str, Any]) -> Dict[str, Any]:
@@ -351,19 +352,18 @@ class HTTPMCPServer:
         if not agent_id:
             raise ValueError("Agent not registered")
         
-        data = {
-            "status": params["status"],
-            "agent_id": agent_id
-        }
+        data = {"status": params["status"]}
         
         if "notes" in params:
             data["notes"] = params["notes"]
         
         response = await self.client.put(
             f"{self.base_url}/api/v1/tasks/{task_id}/status",
+            params={"agent_id": agent_id},
             json=data
         )
-        
+
+        response.raise_for_status()
         return {"success": True, "task_id": task_id, "status": params["status"]}
     
     async def _create_document(self, params: Dict[str, Any], session: Dict[str, Any]) -> Dict[str, Any]:
