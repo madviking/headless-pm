@@ -9,6 +9,7 @@ Headless PM gives developers, project managers and coding agents a shared record
 | On this branch | Status |
 | --- | --- |
 | v1 API and Python client from registration to QA pickup | Verified on local SQLite |
+| [v1 lifecycle tests and comparison of the Python client with Streamable HTTP](docs/development/V1_BASELINE.md) | Verified with isolated tests |
 | One-step MCP setup for Codex and Claude Code | Planned |
 | Server-managed identities, permissions, instructions, atomic claims and checkpoints | Planned |
 | Shared MCP tools, immediate idle result and independent review of a specific change | Planned |

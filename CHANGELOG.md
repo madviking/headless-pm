@@ -6,6 +6,9 @@ This changelog follows a simple, human-curated format grouped by date and change
 
 ## 2026-12-17
 
+- Added
+  - Captured v1 task handoffs, idle polling and differences between the Python client and Streamable HTTP MCP in [baseline tests and a migration inventory](docs/development/V1_BASELINE.md).
+
 - Documentation
   - Added the [Headless PM v2 transition plan](docs/development/V2_TRANSITION_PLAN.md). Work on the separate `v2` branch starts with a README rewrite and proceeds through a scheduled-agent pilot, migration and release review.
   - Rewrote the [README](README.md) with a working v1 task walkthrough, current MCP limitations and a separate guide to the planned v2 handoff, pilot and rollback.
