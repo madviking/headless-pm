@@ -6,7 +6,7 @@ Estimates token usage based on character count (rough approximation).
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import logging
 
 logger = logging.getLogger(__name__)
@@ -17,8 +17,8 @@ class TokenTracker:
     # Rough estimation: 1 token ≈ 4 characters (conservative estimate)
     CHARS_PER_TOKEN = 4
     
-    def __init__(self, log_file: str = "mcp_token_usage.json"):
-        self.log_file = Path(log_file)
+    def __init__(self, log_file: Optional[str] = "mcp_token_usage.json"):
+        self.log_file = Path(log_file) if log_file is not None else None
         self.session_tokens = 0
         self.session_start = datetime.utcnow()
         
@@ -27,7 +27,7 @@ class TokenTracker:
     
     def _load_usage_data(self) -> Dict[str, Any]:
         """Load existing usage data from file"""
-        if self.log_file.exists():
+        if self.log_file is not None and self.log_file.exists():
             try:
                 with open(self.log_file, 'r') as f:
                     return json.load(f)
@@ -42,6 +42,8 @@ class TokenTracker:
     
     def _save_usage_data(self):
         """Save usage data to file"""
+        if self.log_file is None:
+            return
         try:
             with open(self.log_file, 'w') as f:
                 json.dump(self.usage_data, f, indent=2, default=str)

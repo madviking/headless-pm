@@ -3,6 +3,7 @@ from sqlmodel import Session
 from typing import Optional, Set
 import os
 from src.models.database import get_session
+from src.services.identity_service import CREDENTIAL_PREFIX
 
 
 def _allowed_api_keys() -> Set[str]:
@@ -28,7 +29,7 @@ def _allowed_api_keys() -> Set[str]:
 
 
 def verify_api_key(x_api_key: Optional[str] = Header(None)):
-    if not x_api_key or x_api_key not in _allowed_api_keys():
+    if not x_api_key or x_api_key.startswith(CREDENTIAL_PREFIX) or x_api_key not in _allowed_api_keys():
         raise HTTPException(status_code=401, detail="Invalid API key")
     return x_api_key
 

@@ -10,10 +10,12 @@ from tabulate import tabulate
 from datetime import datetime
 import os
 
-from src.models.database import get_session, create_db_and_tables
+from src.models.database import get_session, create_db_and_tables, engine
 from src.models.models import Agent, Epic, Feature, Task, Service, Document
 from src.models.enums import TaskStatus, AgentRole, DifficultyLevel
 from src.models.document_enums import DocumentType, ServiceStatus
+from src.models.identity import Responsibility
+from src.services.identity_service import issue_credential, revoke_credential
 
 app = typer.Typer(help="Headless PM - Project Management for LLM Agents")
 
@@ -325,6 +327,33 @@ def seed():
     
     typer.echo("✅ Sample data created successfully!")
     typer.echo(f"Created: 1 epic, 1 feature, {len(tasks)} tasks, {len(agents)} agents, {len(docs)} documents")
+
+@app.command("issue-credential")
+def issue(
+    identity: str,
+    responsibility: list[Responsibility] = typer.Option([], help="Repeat to add responsibility grants."),
+    legacy_agent_id: Optional[str] = typer.Option(None, help="Link an existing v1 agent on first issuance."),
+):
+    """Issue a v2 credential from the local database."""
+    with Session(engine) as session:
+        try:
+            credential_id, token = issue_credential(session, identity, responsibility, legacy_agent_id)
+        except ValueError as error:
+            raise typer.BadParameter(str(error)) from error
+    typer.echo(f"Credential ID: {credential_id}", err=True)
+    typer.echo(token)
+
+
+@app.command("revoke-credential")
+def revoke(credential_id: str):
+    """Permanently revoke a v2 credential by ID."""
+    with Session(engine) as session:
+        try:
+            revoke_credential(session, credential_id)
+        except ValueError as error:
+            raise typer.BadParameter(str(error)) from error
+    typer.echo("Credential revoked.")
+
 
 @app.command()
 def init():

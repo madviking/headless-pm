@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import httpx
+from src.models.document_enums import DocumentType
+from src.models.enums import AgentRole, DifficultyLevel, TaskComplexity, TaskStatus
 
 # Configure logging first (needed for import error messages)
 logging.basicConfig(level=logging.INFO, format='[MCP] %(message)s')
@@ -88,20 +90,17 @@ except ImportError:
 from mcp.server import Server
 from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.lowlevel.server import NotificationOptions
+from pydantic import AnyUrl
 from mcp.types import (
     CallToolRequest,
     CallToolResult,
-    ListResourcesRequest,
-    ListResourcesResult,
     ListToolsRequest,
     ListToolsResult,
-    ReadResourceRequest,
-    ReadResourceResult,
     Resource,
     TextContent,
     Tool,
-    EmbeddedResource,
 )
 try:
     from .token_tracker import TokenTracker
@@ -120,22 +119,29 @@ except ImportError:
 class HeadlessPMMCPServer:
     """MCP Server for Headless PM integration."""
 
-    def __init__(self, base_url: str = None):
+    def __init__(self, base_url: str = None, *, local_api_key: Optional[str] = None):
+        local_mode = local_api_key is not None
+        if local_mode and base_url is None:
+            raise ValueError("A base URL is required with an explicit local API key")
         # Construct base_url - defer port discovery to avoid subprocess issues
         if base_url is None:
             # Simple port resolution without auto-discovery for MCP server
             service_port = os.getenv('SERVICE_PORT', '6969')
             base_url = f"http://localhost:{service_port}"
         # Prioritize HEADLESS_PM_URL env var, then constructed/provided base_url
-        self.base_url = (os.getenv('HEADLESS_PM_URL') or base_url).rstrip('/')
+        if not local_mode:
+            base_url = os.getenv('HEADLESS_PM_URL') or base_url
+        self.base_url = base_url.rstrip('/')
         self.server = Server("headless-pm")
         # Create client with API key header
-        api_key = os.getenv("API_KEY_HEADLESS_PM", "XXXXXX")
-        self.client = httpx.AsyncClient(timeout=30.0, headers={"X-API-Key": api_key})
+        api_key = local_api_key if local_mode else os.getenv("API_KEY_HEADLESS_PM", "XXXXXX")
+        self.client = httpx.AsyncClient(
+            timeout=30.0, headers={"X-API-Key": api_key}, trust_env=not local_mode
+        )
         self.agent_id: Optional[str] = None
         self.agent_role: Optional[str] = None
         self.agent_skill_level: Optional[str] = None
-        self.token_tracker = TokenTracker()
+        self.token_tracker = TokenTracker(log_file=None) if local_mode else TokenTracker()
         self._api_process: Optional[subprocess.Popen] = None
         self._api_server_pid: Optional[int] = None  # Track actual server process PID
         self._api_server_start_time: Optional[float] = None  # Track process creation time
@@ -147,6 +153,9 @@ class HeadlessPMMCPServer:
         # Register handlers
         self._register_handlers()
         
+        if local_mode:
+            return
+
         # Set up signal handlers for graceful shutdown (asyncio-compatible)
         try:
             loop = asyncio.get_event_loop()
@@ -1102,6 +1111,45 @@ class HeadlessPMMCPServer:
                         }
                     ),
                     Tool(
+                        name="create_epic",
+                        description="Create an epic as a PM or architect",
+                        inputSchema={
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "description": {"type": "string"},
+                            },
+                            "required": ["name", "description"],
+                        },
+                    ),
+                    Tool(
+                        name="list_epics",
+                        description="List epics with progress information",
+                        inputSchema={"type": "object", "properties": {}},
+                    ),
+                    Tool(
+                        name="create_feature",
+                        description="Create a feature under an epic as a PM or architect",
+                        inputSchema={
+                            "type": "object",
+                            "properties": {
+                                "epic_id": {"type": "integer"},
+                                "name": {"type": "string"},
+                                "description": {"type": "string"},
+                            },
+                            "required": ["epic_id", "name", "description"],
+                        },
+                    ),
+                    Tool(
+                        name="list_features",
+                        description="List features under an epic",
+                        inputSchema={
+                            "type": "object",
+                            "properties": {"epic_id": {"type": "integer"}},
+                            "required": ["epic_id"],
+                        },
+                    ),
+                    Tool(
                         name="create_task",
                         description="Create a new task",
                         inputSchema={
@@ -1115,22 +1163,32 @@ class HeadlessPMMCPServer:
                                     "type": "string",
                                     "description": "Detailed task description"
                                 },
+                                "feature_id": {
+                                    "type": "integer",
+                                    "description": "ID of the parent feature"
+                                },
                                 "complexity": {
                                     "type": "string",
                                     "description": "Task complexity level",
-                                    "enum": ["minor", "major"]
+                                    "enum": [complexity.value for complexity in TaskComplexity],
+                                    "default": TaskComplexity.MAJOR.value
                                 },
-                                "role": {
+                                "target_role": {
                                     "type": "string",
-                                    "description": "Required role for the task"
+                                    "description": "Required role for the task",
+                                    "enum": [role.value for role in AgentRole]
                                 },
-                                "skill_level": {
+                                "difficulty": {
                                     "type": "string",
                                     "description": "Required skill level for the task",
-                                    "enum": ["junior", "senior", "principal"]
+                                    "enum": [level.value for level in DifficultyLevel]
+                                },
+                                "branch": {
+                                    "type": "string",
+                                    "description": "Git branch for the task"
                                 }
                             },
-                            "required": ["title", "description", "complexity"]
+                            "required": ["feature_id", "title", "description", "target_role", "difficulty", "branch"]
                         }
                     ),
                     Tool(
@@ -1160,8 +1218,7 @@ class HeadlessPMMCPServer:
                                 "status": {
                                     "type": "string",
                                     "description": "New task status",
-                                    "enum": ["created", "assigned", "under_work", "dev_done", "testing", "completed",
-                                             "blocked"]
+                                    "enum": [status.value for status in TaskStatus]
                                 },
                                 "notes": {
                                     "type": "string",
@@ -1188,12 +1245,13 @@ class HeadlessPMMCPServer:
                                 "doc_type": {
                                     "type": "string",
                                     "description": "Document type",
-                                    "default": "note"
+                                    "enum": [doc_type.value for doc_type in DocumentType],
+                                    "default": DocumentType.UPDATE.value
                                 },
                                 "mentions": {
                                     "type": "array",
                                     "items": {"type": "string"},
-                                    "description": "List of agent IDs to mention"
+                                    "description": "Agent IDs to append to the content as @mentions"
                                 }
                             },
                             "required": ["title", "content"]
@@ -1219,7 +1277,7 @@ class HeadlessPMMCPServer:
                                 },
                                 "service_url": {
                                     "type": "string",
-                                    "description": "Service URL"
+                                    "description": "Service URL used for pings if no health check URL is supplied"
                                 },
                                 "health_check_url": {
                                     "type": "string",
@@ -1231,18 +1289,13 @@ class HeadlessPMMCPServer:
                     ),
                     Tool(
                         name="send_heartbeat",
-                        description="Send heartbeat for a registered service",
+                        description="Send a heartbeat as the service owner and mark the service up",
                         inputSchema={
                             "type": "object",
                             "properties": {
                                 "service_name": {
                                     "type": "string",
                                     "description": "Name of the service"
-                                },
-                                "status": {
-                                    "type": "string",
-                                    "description": "Service status",
-                                    "default": "healthy"
                                 }
                             },
                             "required": ["service_name"]
@@ -1258,7 +1311,8 @@ class HeadlessPMMCPServer:
                                     "type": "string",
                                     "description": "ISO timestamp to poll changes since"
                                 }
-                            }
+                            },
+                            "required": ["since_timestamp"]
                         }
                     ),
                     Tool(
@@ -1272,108 +1326,51 @@ class HeadlessPMMCPServer:
                 ]
             )
 
+        resources = {
+            "headless-pm://tasks/list": (
+                "Current Tasks", "List of all current tasks in the system", "/api/v1/tasks",
+            ),
+            "headless-pm://agents/list": (
+                "Active Agents", "List of all registered agents", "/api/v1/agents",
+            ),
+            "headless-pm://documents/recent": (
+                "Recent Documents",
+                "Recently created documents and communications",
+                "/api/v1/documents?limit=20",
+            ),
+            "headless-pm://services/status": (
+                "Service Status", "Status of all registered microservices", "/api/v1/services",
+            ),
+            "headless-pm://changelog/recent": (
+                "Recent Activity", "Recent system activity and changes", "/api/v1/changelog?limit=50",
+            ),
+            "headless-pm://context/project": (
+                "Project Context", "Current project configuration and context", "/api/v1/context",
+            ),
+        }
+
         @self.server.list_resources()
-        async def handle_list_resources() -> ListResourcesResult:
+        async def handle_list_resources() -> list[Resource]:
             """List available resources."""
-            return ListResourcesResult(
-                resources=[
-                Resource(
-                        uri="headless-pm://tasks/list",
-                        name="Current Tasks",
-                        description="List of all current tasks in the system",
-                        mimeType="application/json"
-                    ),
-                    Resource(
-                        uri="headless-pm://agents/list",
-                        name="Active Agents",
-                        description="List of all registered agents",
-                        mimeType="application/json"
-                    ),
-                    Resource(
-                        uri="headless-pm://documents/recent",
-                        name="Recent Documents",
-                        description="Recently created documents and communications",
-                        mimeType="application/json"
-                    ),
-                    Resource(
-                        uri="headless-pm://services/status",
-                        name="Service Status",
-                        description="Status of all registered microservices",
-                        mimeType="application/json"
-                    ),
-                    Resource(
-                        uri="headless-pm://changelog/recent",
-                        name="Recent Activity",
-                        description="Recent system activity and changes",
-                        mimeType="application/json"
-                    ),
-                    Resource(
-                        uri="headless-pm://context/project",
-                        name="Project Context",
-                        description="Current project configuration and context",
-                        mimeType="application/json"
-                    )
-                ]
-            )
+            return [
+                Resource(uri=uri, name=name, description=description, mimeType="application/json")
+                for uri, (name, description, _) in resources.items()
+            ]
 
         @self.server.read_resource()
-        async def handle_read_resource(request: ReadResourceRequest) -> ReadResourceResult:
-            """Read resource content."""
-            uri = request.uri
+        async def handle_read_resource(uri: AnyUrl) -> list[ReadResourceContents]:
+            """Read a resource from its registered API route."""
+            resource = resources.get(str(uri))
+            if resource is None:
+                raise ValueError(f"Unknown resource URI: {uri}")
 
-            try:
-                if uri == "headless-pm://tasks/list":
-                    response = await self.client.get(f"{self.base_url}/api/v1/tasks")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                elif uri == "headless-pm://agents/list":
-                    response = await self.client.get(f"{self.base_url}/api/v1/agents")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                elif uri == "headless-pm://documents/recent":
-                    response = await self.client.get(f"{self.base_url}/api/v1/documents?limit=20")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                elif uri == "headless-pm://services/status":
-                    response = await self.client.get(f"{self.base_url}/api/v1/services")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                elif uri == "headless-pm://changelog/recent":
-                    response = await self.client.get(f"{self.base_url}/api/v1/changelog?limit=50")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                elif uri == "headless-pm://context/project":
-                    response = await self.client.get(f"{self.base_url}/api/v1/context")
-                    data = response.json()
-                    content = json.dumps(data, indent=2)
-
-                else:
-                    raise ValueError(f"Unknown resource URI: {uri}")
-
-                return ReadResourceResult(
-                    contents=[
-                        TextContent(
-                            type="text",
-                            text=content
-                        )
-                    ]
-                )
-
-            except Exception as e:
-                logger.error(f"Error reading resource {uri}: {e}")
-                return ReadResourceResult(
-                    contents=[
-                        TextContent(
-                            type="text",
-                            text=f"Error reading resource: {str(e)}"
-                        )
-                    ]
-                )
+            _, _, path = resource
+            response = await self.client.get(f"{self.base_url}{path}")
+            response.raise_for_status()
+            return [ReadResourceContents(
+                content=json.dumps(response.json(), indent=2),
+                mime_type="application/json",
+            )]
 
         @self.server.call_tool()
         async def handle_call_tool(tool_name: str, arguments: dict):
@@ -1387,6 +1384,16 @@ class HeadlessPMMCPServer:
                     return await self._get_project_context(arguments)
                 elif tool_name == "get_next_task":
                     return await self._get_next_task(arguments)
+                elif tool_name == "create_epic":
+                    return await self._create_hierarchy_item("epics", arguments, ("name", "description"))
+                elif tool_name == "list_epics":
+                    return await self._list_hierarchy_items("epics")
+                elif tool_name == "create_feature":
+                    return await self._create_hierarchy_item(
+                        "features", arguments, ("epic_id", "name", "description")
+                    )
+                elif tool_name == "list_features":
+                    return await self._list_hierarchy_items(f"features/{arguments['epic_id']}")
                 elif tool_name == "create_task":
                     return await self._create_task(arguments)
                 elif tool_name == "lock_task":
@@ -1412,31 +1419,25 @@ class HeadlessPMMCPServer:
                 logger.error(f"Error calling tool {tool_name}: {e}")
                 # Track response tokens
                 self.token_tracker.track_response({"error": str(e)})
-                # Return error as unstructured content
-                return [
-                    TextContent(
-                        type="text",
-                        text=f"Error: {str(e)}"
-                    )
-                ]
+                raise
 
     async def _register_agent(self, args: Dict[str, Any]):
         """Register agent with the system."""
-        self.agent_id = args["agent_id"]
-        self.agent_role = args["role"]
-        self.agent_skill_level = args.get("skill_level", "senior")
-
         data = {
-            "agent_id": self.agent_id,
-            "role": self.agent_role,
-            "level": self.agent_skill_level,  # Changed from skill_level to level
-            "connection_type": "mcp"  # Set connection type to MCP
+            "agent_id": args["agent_id"],
+            "role": args["role"],
+            "level": args.get("skill_level", DifficultyLevel.SENIOR.value),
+            "connection_type": "mcp",
         }
 
         # API key is already in client headers (set in __init__)
         response = await self.client.post(f"{self.base_url}/api/v1/register", json=data)
         response.raise_for_status()
         result = response.json()
+        agent = result["agent"]
+        self.agent_id, self.agent_role, self.agent_skill_level = (
+            agent["agent_id"], agent["role"], agent["level"]
+        )
 
         # Track response tokens
         self.token_tracker.track_response(result)
@@ -1466,8 +1467,11 @@ class HeadlessPMMCPServer:
         """Get next available task."""
         params = {
             "role": args.get("role", self.agent_role),
-            "level": args.get("skill_level", self.agent_skill_level)  # API expects 'level' not 'skill_level'
+            "level": args.get("skill_level", self.agent_skill_level),
+            "timeout": 0,
         }
+        if not params["role"] or not params["level"]:
+            raise ValueError("Register an agent or supply both role and skill_level before requesting work")
 
         response = await self.client.get(f"{self.base_url}/api/v1/tasks/next", params=params)
         response.raise_for_status()
@@ -1488,17 +1492,40 @@ class HeadlessPMMCPServer:
             )
         ]
 
+    def _registered_agent_params(self, parameter: str = "agent_id") -> Dict[str, str]:
+        if self.agent_id is None:
+            raise ValueError("Register an agent with register_agent before using this tool")
+        return {parameter: self.agent_id}
+
+    async def _create_hierarchy_item(self, path: str, args: Dict[str, Any], fields: tuple[str, ...]):
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/{path}",
+            params=self._registered_agent_params(),
+            json={field: args[field] for field in fields},
+        )
+        response.raise_for_status()
+        return [TextContent(type="text", text=json.dumps(response.json()))]
+
+    async def _list_hierarchy_items(self, path: str):
+        response = await self.client.get(f"{self.base_url}/api/v1/{path}")
+        response.raise_for_status()
+        return [TextContent(type="text", text=json.dumps(response.json()))]
+
     async def _create_task(self, args: Dict[str, Any]):
         """Create a new task."""
         data = {
+            "feature_id": args["feature_id"],
             "title": args["title"],
             "description": args["description"],
-            "complexity": args["complexity"],
-            "role": args.get("role", self.agent_role),
-            "skill_level": args.get("skill_level", self.agent_skill_level)
+            "complexity": args.get("complexity", TaskComplexity.MAJOR.value),
+            "target_role": args["target_role"],
+            "difficulty": args["difficulty"],
+            "branch": args["branch"],
         }
 
-        response = await self.client.post(f"{self.base_url}/api/v1/tasks/create", json=data)
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/tasks/create", params=self._registered_agent_params(), json=data
+        )
         response.raise_for_status()
         result = response.json()
 
@@ -1512,9 +1539,9 @@ class HeadlessPMMCPServer:
     async def _lock_task(self, args: Dict[str, Any]):
         """Lock a task."""
         task_id = args["task_id"]
-        data = {"agent_id": self.agent_id}
-
-        response = await self.client.post(f"{self.base_url}/api/v1/tasks/{task_id}/lock", json=data)
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/tasks/{task_id}/lock", params=self._registered_agent_params()
+        )
         response.raise_for_status()
 
         return [
@@ -1527,15 +1554,14 @@ class HeadlessPMMCPServer:
     async def _update_task_status(self, args: Dict[str, Any]):
         """Update task status."""
         task_id = args["task_id"]
-        data = {
-            "status": args["status"],
-            "agent_id": self.agent_id
-        }
+        data = {"status": args["status"]}
 
         if "notes" in args:
             data["notes"] = args["notes"]
 
-        response = await self.client.put(f"{self.base_url}/api/v1/tasks/{task_id}/status", json=data)
+        response = await self.client.put(
+            f"{self.base_url}/api/v1/tasks/{task_id}/status", params=self._registered_agent_params(), json=data
+        )
         response.raise_for_status()
 
         return [
@@ -1547,23 +1573,21 @@ class HeadlessPMMCPServer:
 
     async def _create_document(self, args: Dict[str, Any]):
         """Create a document."""
+        content = args["content"]
+        if mentions := args.get("mentions"):
+            content += "\n\n" + " ".join(f"@{agent_id.lstrip('@')}" for agent_id in mentions)
         data = {
             "title": args["title"],
-            "content": args["content"],
-            "type": args.get("doc_type", "note"),
-            "author": self.agent_id
+            "content": content,
+            "doc_type": args.get("doc_type", DocumentType.UPDATE.value),
         }
-
-        if "mentions" in args:
-            data["mentions"] = args["mentions"]
-
-        response = await self.client.post(f"{self.base_url}/api/v1/documents", json=data)
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/documents",
+            params=self._registered_agent_params("author_id"),
+            json=data,
+        )
         response.raise_for_status()
         result = response.json()
-
-        mentions_text = ""
-        if "mentions" in args and args["mentions"]:
-            mentions_text = f"\n**Mentions:** {', '.join(args['mentions'])}"
 
         return [
             TextContent(
@@ -1574,7 +1598,7 @@ class HeadlessPMMCPServer:
 
     async def _get_mentions(self, args: Dict[str, Any]):
         """Get mentions for the agent."""
-        params = {"agent_id": self.agent_id}
+        params = self._registered_agent_params()
         response = await self.client.get(f"{self.base_url}/api/v1/mentions", params=params)
         response.raise_for_status()
         result = response.json()
@@ -1597,15 +1621,14 @@ class HeadlessPMMCPServer:
     async def _register_service(self, args: Dict[str, Any]):
         """Register a service."""
         data = {
-            "name": args["service_name"],
-            "url": args["service_url"],
-            "registered_by": self.agent_id
+            "service_name": args["service_name"],
+            "ping_url": args.get("health_check_url") or args["service_url"],
         }
-
-        if "health_check_url" in args:
-            data["health_check_url"] = args["health_check_url"]
-
-        response = await self.client.post(f"{self.base_url}/api/v1/services/register", json=data)
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/services/register",
+            params=self._registered_agent_params(),
+            json=data,
+        )
         response.raise_for_status()
 
         return [
@@ -1618,9 +1641,10 @@ class HeadlessPMMCPServer:
     async def _send_heartbeat(self, args: Dict[str, Any]):
         """Send service heartbeat."""
         service_name = args["service_name"]
-        data = {"status": args.get("status", "healthy")}
-
-        response = await self.client.post(f"{self.base_url}/api/v1/services/{service_name}/heartbeat", json=data)
+        response = await self.client.post(
+            f"{self.base_url}/api/v1/services/{urllib.parse.quote(service_name, safe='')}/heartbeat",
+            params=self._registered_agent_params(),
+        )
         response.raise_for_status()
 
         return [
@@ -1632,9 +1656,7 @@ class HeadlessPMMCPServer:
 
     async def _poll_changes(self, args: Dict[str, Any]):
         """Poll for changes."""
-        params = {}
-        if "since_timestamp" in args:
-            params["since"] = args["since_timestamp"]
+        params = {**self._registered_agent_params(), "since": args["since_timestamp"]}
 
         response = await self.client.get(f"{self.base_url}/api/v1/changes", params=params)
         response.raise_for_status()

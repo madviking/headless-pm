@@ -7,7 +7,18 @@ This changelog follows a simple, human-curated format grouped by date and change
 ## 2026-12-17
 
 - Added
+  - Added local provisioning and revocation for v2 credentials, with server-managed identities and responsibility grants exposed through the v2 identity endpoint. Existing v1 agent IDs and client workflows are preserved.
   - Captured v1 task handoffs, idle polling and differences between the Python client and Streamable HTTP MCP in [baseline tests and a migration inventory](docs/development/V1_BASELINE.md).
+  - Added [one-click MCP setup](README.md#connect-codex-and-claude-code-in-one-step) for Codex and Claude Code on `v2`. It checks the running local API, keeps keys in the checkout and preserves existing connections.
+  - Added stdio MCP tools to list and create epics and features so a PM can build a project backlog without switching clients.
+
+- Fixed
+  - Stdio MCP task operations now use the registered identity and v1 task fields, report failed calls as errors and return immediately on an empty queue.
+  - Corrected stdio resource reads, document authorship, mentions, service ownership and change polling for the current API.
+
+- Breaking Changes
+  - Stdio `create_task` now requires `feature_id`, `branch`, `target_role` and `difficulty` alongside title and description. Replace the former `role` and `skill_level` fields and refresh cached tool schemas. The REST API and Python CLI are unchanged.
+  - Register before using identity-dependent tools. Supply `since_timestamp` to `poll_changes`, omit `status` from `send_heartbeat` and use a v1 document type such as `update` instead of `note`.
 
 - Documentation
   - Added the [Headless PM v2 transition plan](docs/development/V2_TRANSITION_PLAN.md). Work on the separate `v2` branch starts with a README rewrite and proceeds through a scheduled-agent pilot, migration and release review.

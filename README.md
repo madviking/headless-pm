@@ -10,11 +10,38 @@ Headless PM gives developers, project managers and coding agents a shared record
 | --- | --- |
 | v1 API and Python client from registration to QA pickup | Verified on local SQLite |
 | [v1 lifecycle tests and comparison of the Python client with Streamable HTTP](docs/development/V1_BASELINE.md) | Verified with isolated tests |
-| One-step MCP setup for Codex and Claude Code | Planned |
-| Server-managed identities, permissions, instructions, atomic claims and checkpoints | Planned |
-| Shared MCP tools, immediate idle result and independent review of a specific change | Planned |
+| [One-click local MCP setup for Codex and Claude Code](#connect-codex-and-claude-code-in-one-step) using the v1 API | Available for testing on `v2` |
+| [Server-managed identities and responsibility grants](#provision-a-v2-identity-locally) | Available for testing on `v2` |
+| Server-managed instructions, atomic claims and checkpoints | Planned |
+| Unified MCP assignment tools, immediate idle responses across transports and independent review of a specific change | Planned |
 | Dashboard actions for assignments, blockers, reviews and missed runs | Planned |
 | Scheduled two-client pilot, migration and rollback rehearsal | Planned |
+
+## Provision a v2 identity locally
+
+Point the CLI and the server at the same isolated development database. Run
+`python -m src.cli.main init` to create the additive identity tables. Issue a
+credential from a local operator terminal.
+
+```bash
+python -m src.cli.main issue-credential developer-01 --responsibility developer
+```
+
+The command writes the credential ID to stderr and displays the credential
+once on stdout. Store the credential securely and send it as the `X-API-Key`
+header to `GET /api/v2/identity` to verify its identity and grants. Use HTTPS
+outside loopback. Grant PM, developer and QA responsibilities explicitly with repeatable
+`--responsibility` options. New grants apply to every active credential for
+that identity. Issuing another credential with no new grants retains the
+identity's existing grants. Use the exact identity name when rotating a
+credential. Add `--legacy-agent-id` on first issuance to keep a
+reference to an existing v1 agent ID. The reference leaves v1 agent records
+intact. The v2 API reads authority from the provisioned grants.
+
+To rotate a credential, issue another for the same identity and revoke the old
+credential with `python -m src.cli.main revoke-credential CREDENTIAL_ID`. v1
+clients continue to use their existing shared keys. The v2 identity endpoint is
+available for testing ahead of v2 task operations.
 
 ## Run v1 locally
 
@@ -28,7 +55,7 @@ cd headless-pm
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r setup/requirements.txt
-cp env-example .env
+cp -n env-example .env
 ```
 
 In `.env`, keep `DB_CONNECTION=sqlite`, set `DATABASE_URL=sqlite:///demo.db` and replace **both** `API_KEY` and `API_KEY_HEADLESS_PM` with the same fresh local key. Use `ENVIRONMENT=production` to disable the built-in development keys. Keep the file private.
@@ -117,9 +144,9 @@ curl -fsS -H "X-API-Key: $API_KEY_HEADLESS_PM" \
   "$HEADLESS_PM_URL/api/v1/tasks/next?role=backend_dev&level=senior&timeout=0"
 ```
 
-### Where v1 MCP support ends
+### Where MCP support ends on main
 
-Use the Python client for the walkthrough. The [MCP implementations](src/mcp) differ in what they advertise and what reaches the API.
+Use the Python client for the v1 walkthrough. This table describes the [original MCP implementations](https://github.com/madviking/headless-pm/tree/191061a615cec89f122efa738f4d9684b0e924e6/src/mcp) on `main`. The new installer below uses the updated stdio server on `v2`.
 
 | Entry point | Current limitation |
 | --- | --- |
@@ -130,6 +157,41 @@ Use the Python client for the walkthrough. The [MCP implementations](src/mcp) di
 | `stdio_bridge.py` | Needs the HTTP adapter's `/mcp/tools` routes. The simple SSE service lacks them. |
 | `websocket_server.py` | Calls tool handlers that the base class defines as local functions, leaving dispatch incomplete. |
 | [Standalone Claude bridge](agents/claude/headless-pm-mcp-bridge.py) | Uses a fixed `mcp-agent` identity for lock and status and can report success on failed writes. |
+
+## Connect Codex and Claude Code in one step
+
+**Available for testing on `v2`.** From a dedicated `v2` checkout, follow [step 1](#1-start-the-api) starting at virtual environment creation. Skip the `main` clone. Use a disposable database and leave the API running. Install the [Codex CLI](https://developers.openai.com/codex/mcp/) and [Claude Code CLI](https://code.claude.com/docs/en/mcp) for the clients you want to connect. No dashboard, SSE service or copied client is needed.
+
+On macOS, double-click [Connect MCP.command](setup/Connect%20MCP.command) in Finder. From any supported shell, the equivalent command in the activated checkout is
+
+```bash
+python setup/connect_mcp.py
+```
+
+The installer checks the API with an authenticated read, then registers `headless-pm` in **both clients' user settings**, available across projects. Both use the same local queue and v1 key. The launcher reads the key from this checkout's `.env` when it starts. Only the interpreter and script paths go into the registrations. Keep the checkout in place and the API running on `127.0.0.1` at `SERVICE_PORT` (default `6969`). Setup never starts workers or schedules.
+
+- **Preview or select a client.** Add `--dry-run` to preview the commands without checking the API or writing settings. Use `--client codex` or `--client claude` for one client.
+- **Check the connection.** Open a fresh session in each trusted project. Use `/mcp` to find `headless-pm`, then ask “Call Headless PM's `get_project_context` and show the project name.” For a task check, register a distinct agent in each session and call `get_next_task`. Stdio checks once. A returned task still requires a separate lock.
+- **Recover.** Run `python setup/mcp_stdio.py --check` to diagnose a missing dependency, wrong key or unavailable API. Rerunning setup skips matching entries and preserves conflicting ones. If one CLI fails, the other may already be configured. Check for project settings that shadow the user entry.
+- **Remove.** Run `codex mcp remove headless-pm` and `claude mcp remove --scope user headless-pm` for the entries you installed. Remove them before moving the checkout or switching it back to `main`.
+
+Both CLIs passed setup, repeat setup and removal with isolated profiles. The MCP SDK launched each saved configuration and exercised the original 12 tools and six resources against a local SQLite API. We used the four additional planning tools below to load this project's transition plan through MCP. Desktop sessions, unattended access and separate v2 credentials still need pilot verification.
+
+### Plan a project through MCP
+
+1. Call `get_project_context` and confirm the project before writing. Register a PM or architect with `register_agent`.
+2. Check `list_epics` and `list_features` first to avoid duplicates. Use `create_epic` with a name and description, then `create_feature` with the returned `epic_id`, a name and a description.
+3. Save the original plan with `create_document`. Use `create_task` with each `feature_id` and the task fields from the walkthrough. Check `headless-pm://tasks/list` before releasing ready work with `update_task_status`.
+
+For this repository's local v2 board, the database is `headless-pm-v2.db` in the checkout. To reopen that board after stopping the API, run the following from the same checkout with its environment activated. This leaves any other database configured in `.env` untouched. Start the dashboard separately as in [step 2](#2-open-the-dashboard).
+
+```bash
+DB_CONNECTION=sqlite DATABASE_URL="sqlite:///$PWD/headless-pm-v2.db" \
+  PROJECT_NAME="Headless PM v2" PROJECT_DOCS_PATH="$PWD/docs" \
+  INSTRUCTIONS_PATH="$PWD/AGENTS.md" SHARED_PATH="$PWD" \
+  ENVIRONMENT=production DASHBOARD_PORT="" \
+  python -m uvicorn src.main:app --host 127.0.0.1 --port 6969
+```
 
 ## How v2 will handle the same task
 
@@ -168,7 +230,7 @@ Headless PM will store versioned instructions, decisions, checkpoints, review fi
 
 ### Pilot checklist · planned, unverified
 
-1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The v1 startup steps only provide the baseline. Identity provisioning, v2 MCP configuration and claim recovery still need implementation.
+1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The current installer connects to v1. Identity provisioning, the v2 assignment tools and claim recovery still need implementation.
 2. **Connect manually.** Provision distinct PM, developer and QA credentials with minimum grants. Configure each client's MCP connection to the pilot instance. Check tool discovery, run the shared prompt once per identity and verify that an empty queue exits and a repeated run ID returns the same outcome.
 3. **Schedule locally.** In [Codex](https://developers.openai.com/codex/app/automations/) create a standalone scheduled task for the local project. In [Claude Code Desktop](https://code.claude.com/docs/en/desktop-scheduled-tasks) choose a local scheduled task and the project folder. Use the same prompt and choose a cadence for each. Keep the machine awake and the apps open. Verify repository access, MCP permissions and artifact retrieval in real unattended runs.
 4. **Monitor and recover.** Compare client run histories with the server's last contact, owner, claim expiry and checkpoint. Track idle cost and handoff delay. After a missed run, check connectivity and permissions, then request current work once. After expiry, resume from the saved checkpoint. Escalate missing work or a missing independent reviewer to the PM.
