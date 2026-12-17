@@ -10,11 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 from sqlalchemy import update
 from sqlmodel import Session, select
 
+from src.models.assignment import AssignmentHold
 from src.models.assignment_context import TaskContextPolicy
 from src.models.enums import TaskStatus
 from src.models.identity import Responsibility
 from src.models.models import Changelog, Task
 from src.models.task_planning import TaskModelRequirements, TaskPlan, TaskPrerequisite, TaskProofRequest
+from src.services.execution import PlanningExecution, record_planning_execution
 from src.services.identity_service import Principal
 
 
@@ -94,6 +96,7 @@ class PlanInput(BaseModel):
     prerequisites: list[Annotated[int, Field(gt=0, strict=True)]] = Field(default_factory=list)
     model_requirements: ModelRequirements | None = None
     proof_request: str | None = None
+    execution: PlanningExecution | None = None
 
     @field_validator("proof_request")
     @classmethod
@@ -106,6 +109,7 @@ class PlanningAction(BaseModel):
 
     revision: int = Field(gt=0, strict=True)
     notes: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    execution: PlanningExecution | None = None
 
 
 class PlanView(BaseModel):
@@ -124,12 +128,14 @@ def require_pm(principal: Principal) -> None:
         raise HTTPException(403, "PM responsibility required")
 
 
-def _task_for_write(session: Session, task_id: int) -> Task:
+def _task_for_write(session: Session, task_id: int, *, allow_review: bool = False) -> Task:
     tasks = lock_task_rows(session, Task.id == task_id)
     if not tasks:
         raise HTTPException(404, "Task not found")
     task = tasks[0]
-    if task.locked_by_id is not None or task.status not in PLANNING_STAGES:
+    valid_stage = task.status in PLANNING_STAGES or (allow_review and task.status == TaskStatus.DEV_DONE)
+    if (task.locked_by_id is not None or not valid_stage
+            or session.get(AssignmentHold, task_id, with_for_update=True) is not None):
         raise HTTPException(409, "Task is outside the unclaimed planning stages")
     return task
 
@@ -140,7 +146,8 @@ def _prerequisites(session: Session, task_id: int) -> list[int]:
 
 
 def _finish(session: Session, principal: Principal, task: Task, plan: TaskPlan,
-            previous: TaskStatus, prerequisites: list[int], notes: str) -> PlanView:
+            previous: TaskStatus, prerequisites: list[int], notes: str,
+            execution: PlanningExecution | None) -> PlanView:
     result = PlanView(task_id=task.id, status=task.status, revision=plan.revision,
                       priority=plan.priority, prerequisites=prerequisites, blocker=plan.blocker,
                       model_requirements=read_model_requirements(session, task.id, for_update=True),
@@ -148,6 +155,7 @@ def _finish(session: Session, principal: Principal, task: Task, plan: TaskPlan,
     task.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     session.add(Changelog(task_id=task.id, old_status=previous, new_status=task.status,
                           changed_by=f"v2:{principal.identity_id}", notes=notes))
+    record_planning_execution(session, task.id, principal.identity_id, plan.revision, task.updated_at, notes, execution)
     session.commit()
     return result
 
@@ -240,13 +248,13 @@ def save_plan(session: Session, principal: Principal, task_id: int, request: Pla
             session.add(TaskProofRequest(task_id=task_id, request=request.proof_request))
             notes += " · proof request set"
         session.flush()
-    return _finish(session, principal, task, plan, task.status, prerequisites, notes)
+    return _finish(session, principal, task, plan, task.status, prerequisites, notes, request.execution)
 
 
 def apply_planning_action(session: Session, principal: Principal, task_id: int,
                           action: Literal["release", "block", "unblock"], request: PlanningAction) -> PlanView:
     require_pm(principal)
-    task = _task_for_write(session, task_id)
+    task = _task_for_write(session, task_id, allow_review=action == "unblock")
     plan = session.get(TaskPlan, task_id, with_for_update=True)
     if plan is None or plan.revision != request.revision:
         raise HTTPException(409, "Current task plan revision required")
@@ -276,4 +284,4 @@ def apply_planning_action(session: Session, principal: Principal, task_id: int,
         plan.blocker = None
     plan.revision += 1
     return _finish(session, principal, task, plan, previous, prerequisites,
-                   f"{action.capitalize()} · {request.notes}")
+                   f"{action.capitalize()} · {request.notes}", request.execution)

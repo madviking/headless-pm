@@ -3,7 +3,7 @@ from typing import Generator
 import os
 from dotenv import load_dotenv
 
-from src.models import identity, models, orchestrator, task_planning  # Register tables with SQLModel metadata.
+from src.models import assignment, execution, identity, models, orchestrator, submission, task_planning  # Register tables with SQLModel metadata.
 
 # Load environment variables from .env file
 load_dotenv()

@@ -6,12 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
+from src.models.assignment import AssignmentHold
 from src.models.assignment_context import RoleInstructions, TaskContextPolicy
 from src.models.enums import TaskStatus
 from src.models.identity import Responsibility
 from src.models.models import Task
 from src.models.task_planning import TaskPlan
 from src.services.identity_service import Principal
+from src.services.submission import SubmissionHistoryEntry
 from src.services.task_planning import (
     ModelRequirement, lock_task_rows, model_capability_enabled, read_model_requirements, read_proof_request,
 )
@@ -45,9 +47,15 @@ class TaskContext(BaseModel):
     instructions: str
     model_requirement: ModelRequirement | None = None
     proof_request: str | None = None
+    proof_required: bool | None = None
     acceptance_criteria: list[str]
     references: list[str]
-    allowed_actions: list[Literal["get_context"]] = Field(default_factory=lambda: ["get_context"])
+    submissions: list[SubmissionHistoryEntry] | None = None
+    allowed_actions: list[Literal[
+        "get_context", "report_progress", "report_blocker", "complete_assignment", "review_assignment",
+    ]] = Field(
+        default_factory=lambda: ["get_context"],
+    )
 
 
 def publish_instructions(session: Session, responsibility: Responsibility, version: int, instructions: str) -> None:
@@ -88,6 +96,8 @@ def ready_task_context(
     task = session.get(Task, task_id)
     if task is None or task.status != READY_STATUS[responsibility] or task.locked_by_id is not None:
         return None
+    if session.get(AssignmentHold, task_id) is not None:
+        return None
     plan = session.get(TaskPlan, task_id)
     if plan is not None and plan.blocker is not None and responsibility != Responsibility.PM:
         return None
@@ -104,12 +114,16 @@ def match_task_context(
     stage = ready_task_context(session, task_id, responsibility)
     if stage is None:
         return None
-    task, policy = stage
+    return build_task_context(session, *stage)
+
+
+def build_task_context(session: Session, task: Task, policy: TaskContextPolicy) -> TaskContext | None:
+    responsibility = policy.responsibility
     instructions = session.get(RoleInstructions, (responsibility, policy.instruction_version))
     if instructions is None:
         return None
     return TaskContext(
-        task_id=task_id,
+        task_id=task.id,
         title=task.title,
         description=task.description,
         branch=task.branch,
@@ -117,9 +131,9 @@ def match_task_context(
         responsibility=responsibility,
         instruction_version=instructions.version,
         instructions=instructions.instructions,
-        model_requirement=read_model_requirements(session, task_id).get(responsibility.value)
+        model_requirement=read_model_requirements(session, task.id).get(responsibility.value)
         if model_capability_enabled() else None,
-        proof_request=read_proof_request(session, task_id),
+        proof_request=read_proof_request(session, task.id),
         acceptance_criteria=policy.acceptance_criteria,
         references=policy.references,
     )

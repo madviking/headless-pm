@@ -94,6 +94,20 @@ def _require_orchestrator(principal: Principal) -> None:
         raise HTTPException(403, "Orchestrator responsibility required")
 
 
+def compatible_models(
+    inventory: OrchestratorSession, requirement: ModelRequirement | None,
+) -> list[LaunchableModel]:
+    models = [LaunchableModel.model_validate(model) for model in inventory.models]
+    if requirement is None:
+        return models
+    minimum_rank = CAPABILITY_RANK[requirement.minimum_capability]
+    return [
+        model for model in models
+        if CAPABILITY_RANK.get(model.capability, -1) >= minimum_rank
+        and requirement.reasoning_effort in model.reasoning_efforts
+    ]
+
+
 def register_inventory(
     session: Session, principal: Principal, session_id: str, request: InventoryInput,
 ) -> InventoryView:
@@ -164,11 +178,7 @@ def match_inventory_models(
     elif not inventory.models:
         result.reason = "no_models"
     else:
-        models = _inventory_view(inventory).models
-        if requirement is not None:
-            minimum_rank = CAPABILITY_RANK[requirement.minimum_capability]
-            models = [model for model in models if CAPABILITY_RANK.get(model.capability, -1) >= minimum_rank
-                      and requirement.reasoning_effort in model.reasoning_efforts]
+        models = compatible_models(inventory, requirement)
         if models:
             result.status = "matched"
             result.models = models

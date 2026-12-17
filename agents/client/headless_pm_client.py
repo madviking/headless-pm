@@ -14,8 +14,7 @@ import sys
 import json
 import argparse
 import requests
-from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, TypedDict
 from urllib.parse import urljoin
 from pathlib import Path
 
@@ -35,6 +34,13 @@ def load_env_file():
                         os.environ[key] = value
 
 
+class RegistrationRequest(TypedDict):
+    agent_id: str
+    role: str
+    level: str
+    connection_type: str
+
+
 class HeadlessPMClient:
     """Simple synchronous client for Headless PM API"""
     
@@ -44,40 +50,24 @@ class HeadlessPMClient:
         self.api_key = api_key or os.getenv("API_KEY_HEADLESS_PM") or os.getenv("API_KEY") or os.getenv("HEADLESS_PM_API_KEY", "your-secret-api-key")
         self.headers = {"X-API-Key": self.api_key}
         
-    def _request(self, method: str, path: str, **kwargs) -> Dict[str, Any]:
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Make HTTP request to API"""
         url = urljoin(self.base_url, path)
         kwargs.setdefault("headers", {}).update(self.headers)
         
-        try:
-            response = requests.request(method, url, **kwargs)
-            response.raise_for_status()
-            return response.json() if response.content else {}
-        except requests.exceptions.HTTPError as e:
-            print(f"Error: {e}")
-            if e.response.content:
-                try:
-                    error_detail = e.response.json().get("detail", str(e))
-                    print(f"Details: {error_detail}")
-                except:
-                    print(f"Response: {e.response.text}")
-            sys.exit(1)
-        except requests.exceptions.RequestException as e:
-            print(f"Connection error: {e}")
-            sys.exit(1)
-    
+        response = requests.request(method, url, **kwargs)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+
     # Agent Management
-    def register_agent(self, agent_id: str, role: str, level: str, connection_type: str = "client"):
+    def register_agent(self, agent_id: str, role: str, level: str, connection_type: str = "client") -> dict[str, Any]:
         """Register an agent"""
-        data = {
-            "agent_id": agent_id,
-            "role": role,
-            "level": level,
-            "connection_type": connection_type
-        }
+        data = RegistrationRequest(
+            agent_id=agent_id, role=role, level=level, connection_type=connection_type,
+        )
         return self._request("POST", "/api/v1/register", json=data)
     
-    def list_agents(self):
+    def list_agents(self) -> list[dict[str, Any]]:
         """List all registered agents"""
         return self._request("GET", "/api/v1/agents")
     
@@ -87,17 +77,17 @@ class HeadlessPMClient:
                            params={"requester_agent_id": requester_agent_id})
     
     # Project Context
-    def get_context(self):
+    def get_context(self) -> dict[str, Any]:
         """Get project context and configuration"""
         return self._request("GET", "/api/v1/context")
     
     # Epic Management
-    def create_epic(self, name: str, description: str, agent_id: str):
+    def create_epic(self, name: str, description: str, agent_id: str) -> dict[str, Any]:
         """Create a new epic (PM/Architect only)"""
         data = {"name": name, "description": description}
         return self._request("POST", "/api/v1/epics", json=data, params={"agent_id": agent_id})
     
-    def list_epics(self):
+    def list_epics(self) -> list[dict[str, Any]]:
         """List all epics with progress"""
         return self._request("GET", "/api/v1/epics")
     
@@ -106,12 +96,12 @@ class HeadlessPMClient:
         return self._request("DELETE", f"/api/v1/epics/{epic_id}", params={"agent_id": agent_id})
     
     # Feature Management
-    def create_feature(self, epic_id: int, name: str, description: str, agent_id: str):
+    def create_feature(self, epic_id: int, name: str, description: str, agent_id: str) -> dict[str, Any]:
         """Create a new feature (PM/Architect only)"""
         data = {"epic_id": epic_id, "name": name, "description": description}
         return self._request("POST", "/api/v1/features", json=data, params={"agent_id": agent_id})
     
-    def list_features(self, epic_id: int):
+    def list_features(self, epic_id: int) -> list[dict[str, Any]]:
         """List features for an epic"""
         return self._request("GET", f"/api/v1/features/{epic_id}")
     
@@ -121,7 +111,7 @@ class HeadlessPMClient:
     
     # Task Management
     def create_task(self, feature_id: int, title: str, description: str, target_role: str,
-                   difficulty: str, complexity: str, branch: str, agent_id: str):
+                   difficulty: str, complexity: str, branch: str, agent_id: str) -> dict[str, Any]:
         """Create a new task"""
         data = {
             "feature_id": feature_id,
@@ -134,7 +124,7 @@ class HeadlessPMClient:
         }
         return self._request("POST", "/api/v1/tasks/create", json=data, params={"agent_id": agent_id})
 
-    def list_tasks(self, status: Optional[str] = None, role: Optional[str] = None):
+    def list_tasks(self, status: Optional[str] = None, role: Optional[str] = None) -> list[dict[str, Any]]:
         """List tasks with optional status/role filtering"""
         params: Dict[str, Any] = {}
         if status:
@@ -143,15 +133,15 @@ class HeadlessPMClient:
             params["role"] = role
         return self._request("GET", "/api/v1/tasks", params=params)
     
-    def get_next_task(self, role: str, level: str):
+    def get_next_task(self, role: str, level: str) -> dict[str, Any] | None:
         """Get next available task for role/level"""
         return self._request("GET", "/api/v1/tasks/next", params={"role": role, "level": level})
     
-    def lock_task(self, task_id: int, agent_id: str):
+    def lock_task(self, task_id: int, agent_id: str) -> dict[str, Any]:
         """Lock a task to work on it"""
         return self._request("POST", f"/api/v1/tasks/{task_id}/lock", params={"agent_id": agent_id})
     
-    def update_task_status(self, task_id: int, status: str, agent_id: str, notes: Optional[str] = None):
+    def update_task_status(self, task_id: int, status: str, agent_id: str, notes: Optional[str] = None) -> dict[str, Any]:
         """Update task status"""
         data = {"status": status}
         if notes:
@@ -928,6 +918,19 @@ For detailed help on any command, use: python3 headless_pm_client.py <command> -
             
         format_output(result)
         
+    except requests.exceptions.HTTPError as error:
+        print(f"Error: {error}")
+        if error.response.content:
+            try:
+                error_detail = error.response.json().get("detail", str(error))
+            except (ValueError, AttributeError):
+                print(f"Response: {error.response.text}")
+            else:
+                print(f"Details: {error_detail}")
+        sys.exit(1)
+    except requests.exceptions.RequestException as error:
+        print(f"Connection error: {error}")
+        sys.exit(1)
     except KeyboardInterrupt:
         print("\nInterrupted")
         sys.exit(130)

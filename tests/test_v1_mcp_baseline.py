@@ -148,9 +148,9 @@ def test_v1_streamable_mcp_reports_rejected_write(clients, tool, method, suffix,
         return httpx.Response(409, json={"detail": "Task already locked by another agent"})
 
     python, mcp, captured = clients(respond)
-    with pytest.raises(SystemExit) as failure:
+    with pytest.raises(requests.HTTPError) as failure:
         getattr(python, tool)(task_id=42, agent_id="developer", **data)
-    assert failure.value.code == 1
+    assert failure.value.response.status_code == 409
 
     result = asyncio.run(mcp(tool, {"task_id": 42, **data}))
     assert result["isError"]

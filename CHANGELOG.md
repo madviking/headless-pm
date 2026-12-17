@@ -7,6 +7,12 @@ This changelog follows a simple, human-curated format grouped by date and change
 ## 2026-12-17
 
 - Added
+  - Added manually configured, credential-scoped v2 MCP over stdio and Streamable HTTP for PM planning, dispatch, recovery, assignment claims, proof submission and independent review. The one-click connection continues to serve v1.
+  - Added a typed Python client for credential-scoped v2 planning, assignment, proof and execution operations.
+  - Added assignment-scoped v2 submissions and independent QA verdicts with retained change references, proof, results and developer ratings. Rejected work returns for correction and each new submission requires its own review.
+  - Added credential-scoped v2 execution history for PM planning, dispatch, developer attempts, corrections and QA. Reports keep observed models and optional measured usage separate from dispatch choices and preserve contributions across retries and recovery.
+  - Added v2 assignment checkpoints, renewable worker leases and REST reconciliation of expired launches and interrupted workers. Resumed work retains its stage and checkpoint. Missing artifacts and worker blockers go to the PM for a decision.
+  - Added atomic v2 assignment reservation and identity-bound claims through REST. Dispatch retries return the original result, including idle, and an eligible worker can read its scoped context after claiming.
   - Added plain-language proof requests to v2 PM plans and eligible task context. `PROOFS_ENABLED` defaults to on and requires a request at release independently of model matching.
   - Added optional PM capability and reasoning requirements per developer and QA stage. The credential-scoped orchestrator can check its available models and see why a requirement has no match.
   - Added an exclusive v2 orchestrator grant and credential-scoped REST inventory for launchable models, supported reasoning efforts and available concurrency. Session refreshes renew a five-minute lifetime.
@@ -18,6 +24,9 @@ This changelog follows a simple, human-curated format grouped by date and change
   - Added stdio MCP tools to list and create epics and features so a PM can build a project backlog without switching clients.
 
 - Fixed
+  - The typed Python client can claim and reread review assignments when proof collection is disabled and the PM omitted a proof request.
+  - Python client calls propagate HTTP and connection failures. The standalone CLI still reports those failures with its existing diagnostics and exit code.
+  - Notes-only v2 checkpoints retain the saved artifact and its original provenance across retries. Expired assignments with saved artifacts require an access check before redispatch.
   - HTTP and Streamable HTTP MCP now send the registered agent in the query for task lock and status calls, and surface rejected writes as errors.
   - Stdio MCP task operations now use the registered identity and v1 task fields, report failed calls as errors and return immediately on an empty queue.
   - Corrected stdio resource reads, document authorship, mentions, service ownership and change polling for the current API.

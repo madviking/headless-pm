@@ -46,6 +46,21 @@ Paths are relative to `/api/v1`. See the [request schemas](../../src/api/schemas
 - [Streamable HTTP](../../src/mcp/streamable_http_server.py) sends `skill_level` for pickup. A 400 can appear idle, and 422 lock/status responses can appear successful. Creation omits feature, branch and query identity. [HTTP](../../src/mcp/http_server.py) has similar mappings. The [stdio proxy](../../src/mcp/stdio_bridge.py) depends on those HTTP routes.
 - [Simple SSE](../../src/mcp/simple_sse_server.py) from `start.sh` advertises pickup without handling it. [SSE](../../src/mcp/sse_server.py) also implements only registration and context. [WebSocket](../../src/mcp/websocket_server.py) calls handlers unavailable as instance methods. The [standalone bridge](../../agents/claude/headless-pm-mcp-bridge.py) lacks pickup parameters and hardcodes the writer ID.
 
+## Scoped v2 transport support
+
+The [manual scoped connection](../../README.md#connect-to-scoped-v2-mcp-manually) exposes one registry of role-scoped tools across two transports. The legacy entry points remain available for the v1 workflow.
+
+| Entry point | Scoped v2 support |
+| --- | --- |
+| `python -m src.mcp.scoped stdio` | Supported with a per-process credential supplied by the host. |
+| `python -m src.mcp.scoped streamable-http` | Supported on loopback at `/mcp/`. Uses the MCP SDK's stateless JSON responses with a credential on every request. |
+| `setup/mcp_stdio.py`, `python -m src.mcp` and the one-click installer | Legacy v1 stdio. The installer uses a shared key. |
+| `src/mcp/streamable_http_server.py` and `src/mcp/http_server.py` | Legacy v1 HTTP adapters. |
+| `src/mcp/stdio_bridge.py` | Legacy stdio proxy for the v1 HTTP adapter. |
+| `src/mcp/simple_sse_server.py` and `src/mcp/sse_server.py` | Legacy SSE adapters. |
+| `src/mcp/websocket_server.py` | Legacy WebSocket adapter. |
+| `agents/claude/headless-pm-mcp-bridge.py` | Legacy standalone bridge. |
+
 ## Consumer inventory and limits
 
 A local checkout survey found eight copies under `headless_pm/headless_pm_client.py` or `headless/client/headless_pm_client.py`, with four distinct file hashes. All differed from the repository helper. Two script trees include role launchers, a tmux team launcher and board utilities. Inventory by behavior before retiring any entry point.

@@ -50,7 +50,7 @@ With the v1 Python client, each agent had to learn shell commands and interpret 
 
 ## What you can use today
 
-**`v2` is under development.** The local MCP connection works against the v1 REST API. You can already plan and hand off tasks through MCP. You still register a role and lock tasks explicitly. Server-assigned work and unattended handoffs are the next steps.
+**`v2` is under development.** The one-click MCP setup uses the v1 REST API and explicit registration and locking. The manual scoped MCP path supports server-assigned work on isolated v2 boards. Unattended handoffs still need pilot verification.
 
 Use the dashboard to see the project and the Headless PM CLI for administration, diagnostics and existing scripts. Agents using MCP can skip copying the Python client and role files into each repository.
 
@@ -62,10 +62,10 @@ Use the dashboard to see the project and the Headless PM CLI for administration,
 | [Versioned instructions and task context](#configure-v2-task-context-locally) | Available for testing on `v2` |
 | [Credential-scoped PM task planning](#plan-and-release-a-task-with-a-v2-credential) | Available for testing on `v2` |
 | [Per-stage model requirements](#match-models-for-a-released-stage) | Available for testing through v2 REST |
+| [Identity-bound assignment reservations and claims](#reserve-and-claim-a-v2-assignment) | Available for testing through v2 REST |
 | v1 API and Python client from registration to QA pickup | Verified on local SQLite |
 | [v1 lifecycle tests and comparison of the Python client with Streamable HTTP](docs/development/V1_BASELINE.md) | Verified with isolated tests |
-| Automatic delivery of task context over MCP, atomic claims and checkpoints | Planned |
-| Unified MCP assignment tools, immediate idle responses across transports and independent review of a specific change | Planned |
+| [Role-scoped assignment tools over stdio and Streamable HTTP](#connect-to-scoped-v2-mcp-manually) | Available for testing with disposable boards and provisioned credentials |
 | Orchestrator inventory, execution history, proof and ratings in the existing dashboard | Planned |
 | Cross-client orchestration pilot, migration and rollback rehearsal | Planned |
 
@@ -116,9 +116,24 @@ Use a disposable queue and a separate session for each participant. Ask your cli
 2. **Developer** — Register as `builder` with role `backend_dev` and `skill_level=senior`. Call `get_next_task`, confirm the task ID and call `lock_task`. After a successful lock, use `update_task_status` to mark it `under_work`. For this demo, set it to `dev_done` with notes saying “Simulated handoff only”. For real work, include the change reference, test results and any gaps.
 3. **QA** — Register as `reviewer` with role `qa`. Call `get_next_task` and check that the same task appears. Read its notes through `headless-pm://tasks/list`. Today the reviewer depends on what the developer put in those notes. The [planned workflow](#how-v2-will-handle-the-same-task) ties each review to a retrievable submission.
 
+## Connect to scoped v2 MCP manually
+
+Use a disposable v2 API and [provision a separate credential](#provision-a-v2-identity-locally) for the PM, orchestrator, each developer and each reviewer. `get_identity` shows the authenticated identity ID and grants. Use the intended worker's identity ID in `reserve_assignment`. For each client, choose one transport.
+
+- **Stdio** — Configure the MCP client to run `python -m src.mcp.scoped stdio --api-url http://127.0.0.1:6969` from the checkout. Use the checkout's interpreter and have the host inject that client's `HEADLESS_PM_V2_CREDENTIAL` into the subprocess environment.
+- **Streamable HTTP** — Run `python -m src.mcp.scoped streamable-http --api-url http://127.0.0.1:6969 --port 6970`. Connect the client to `http://127.0.0.1:6970/mcp/`. Configure its secret provider to send its own v2 credential in the `X-API-Key` header for every request. This launcher listens on loopback.
+
+Each role discovers its tools with `tools/list`. The PM saves and releases a plan. The orchestrator uses `register_inventory`, `reserve_assignment`, `report_dispatch` and the recovery tools. Reservation returns dispatch metadata or an immediate `status: idle` response. A rejected call is an MCP tool error. A reservation carries an assignment ID for the worker. Use this prompt with the returned ID.
+
+> Connect to Headless PM through MCP. Call get_assignment with assignment ID `<assignment ID>`. Follow its instructions and repository rules. Record progress, then submit your result or report a blocker. End this run.
+
+The assigned worker calls `get_assignment` once and uses `get_context` for later reads. Keep the same MCP process through checkpoints and handoff. The adapter holds claim credentials in memory, scoped to the credential that claimed the assignment. If it restarts, the orchestrator can recover the expired lease and redispatch from the durable checkpoint. The PM and reviewer can retrieve prior proof references through their scoped tools.
+
+The [one-click installer](#connect-codex-and-claude-code-in-one-step) and `setup/mcp_stdio.py` continue to provide the shared v1 connection. For a live v2 cutover, the host must demonstrate independent credential injection for fresh child sessions. Keep secrets in the host's credential mechanism. See the [transport inventory](docs/development/V1_BASELINE.md#scoped-v2-transport-support) for supported entry points.
+
 ## How v2 will handle the same task
 
-**Planned walkthrough.** The v2 operations below are proposals. For this repository's current v1 board, use the [core build guide](docs/development/CORE_BUILD.md). The [first rehearsal](docs/development/FIRST_ORCHESTRATION.md) shows how to limit a run to one implementation.
+The [scoped MCP connection](#connect-to-scoped-v2-mcp-manually) exposes the v2 operations for isolated testing. For this repository's current v1 board, use the [core build guide](docs/development/CORE_BUILD.md). The [first rehearsal](docs/development/FIRST_ORCHESTRATION.md) shows how to limit a run to one implementation.
 
 1. **Plan.** The PM releases “Cancel a pending invitation.” A pending invitation can be cancelled. An accepted one must stay accepted. The PM requests a link to test results for both cases and sets the model requirements.
 2. **Dispatch and implement.** The orchestrator registers available models and reserves an eligible assignment. It launches a child with the assignment ID. The developer claims it through MCP, saves a checkpoint and submits patch A with its base revision and proof link.
@@ -137,21 +152,21 @@ An illustrative rework assignment might look like this.
   "proof_request": "Link to test results for both cases.",
   "artifact": "patch-A", "feedback": "Accepted invitations can still be cancelled",
   "actions": ["get_context", "report_progress", "report_blocker", "complete_assignment"],
-  "claim_token": "<opaque>", "expires_at": "2027-01-15T10:30:00Z"
+  "expires_at": "2027-01-15T10:30:00Z"
 }
 ```
 
 An empty queue returns immediately and the session ends.
 
 ```json
-{"run_id": "run-43", "status": "idle"}
+{"status": "idle", "reason": "no_eligible_stage"}
 ```
 
 Headless PM will store versioned instructions, decisions, checkpoints, review findings and evidence. Repository rules still apply. Code lives in the repository or an approved patch store, with an immutable reference on the submission. If a replacement cannot retrieve the work, it reports a blocker for the PM.
 
 ### Pilot checklist · planned, unverified
 
-1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The current installer connects to v1. You can [provision identities locally](#provision-a-v2-identity-locally). Using those credentials for MCP task assignments and recovering expired claims still need implementation.
+1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The current installer connects to v1. Use the [manual scoped connection](#connect-to-scoped-v2-mcp-manually) to exercise provisioned credentials and expired-claim recovery in the isolated project.
 2. **Separate roles.** Provision distinct PM, orchestrator, developer and QA identities with minimum grants. Test denied cross-role calls.
 3. **Run one session.** Try native child delegation in Codex and Claude Code separately. Verify available models, reasoning settings and actual launch outcomes. Check that the PM can change requirements only through the board.
 4. **Recover.** Test an interruption, a duplicate start, missing proof and an unavailable reviewer. Resume from the board in a fresh session. Verify that idle starts launch no children.
@@ -231,8 +246,8 @@ snapshot and renews its five-minute lifetime. Use
 identity's active session inventories. An expired session stops appearing
 until it is refreshed. Credential rotation retains ownership of the session.
 
-The current MCP installer uses the v1 board. Reservation, assignment claims
-and MCP orchestration tools are later milestones.
+The current MCP installer uses the v1 board. Use the v2 REST API to
+[reserve an assignment](#reserve-and-claim-a-v2-assignment).
 
 ## Configure v2 task context locally
 
@@ -270,7 +285,8 @@ Developer context is available for unlocked `created` tasks, QA context
 for unlocked `dev_done` tasks, and PM context for unlocked `pending` tasks.
 An ineligible or unconfigured task returns 404. This endpoint previews context
 for a known task. Its only available action is `get_context`. Manage release
-and blockers through the PM planning API below. Claiming work is planned.
+and blockers through the PM planning API below. A reserved task's context
+is available through the assignment endpoints after the intended worker claims it.
 
 ## Plan and release a task with a v2 credential
 
@@ -291,8 +307,10 @@ Use the revision returned by the latest request for each subsequent write.
 Release requires a title, description, branch, developer acceptance criteria
 and verified prerequisites. With `PROOFS_ENABLED` on, the PM must also supply
 a nonblank proof request. Prerequisites can be other v2 plans or verified
-legacy tasks. A phase 2.3 release exposes eligible developer context. Assignment
-pickup, priority ordering and developer or QA transitions are later milestones.
+legacy tasks. A release exposes eligible developer context and lets the REST
+orchestrator reserve the stage for a specific worker. Dispatch checks eligible
+stages in descending priority. Development submissions and QA verdicts advance
+the managed task through review and correction.
 
 Startup adds the plan and prerequisite tables to an existing schema. Existing
 tasks continue through v1 until a PM brings them into v2 planning. The v1 REST
@@ -360,6 +378,167 @@ in a plan update to retain it, or send `null` to clear it while the task is
 pending. Existing plans retain their status on upgrade. The requirement applies
 when the PM uses the v2 release action. Proof delivery and review are later
 milestones.
+
+## Reserve and claim a v2 assignment
+
+On the isolated v2 database, run `python -m src.cli.main init` to create the
+assignment tables. Provision distinct credentials for the orchestrator and
+workers. With the intended worker's credential, `GET /api/v2/identity` returns
+the numeric `identity_id` needed for the reservation request.
+
+With the orchestrator's credential, send
+`POST /api/v2/orchestrator/sessions/<session-id>/assignments` to an active session.
+
+```json
+{"run_id":"dispatch-001","worker_identity_id":3}
+```
+
+Higher priority runs first, with task ID breaking ties. The server checks stage
+and dependency status, grants, worker workload, QA independence and enabled
+model requirements. QA eligibility requires recorded contributor history.
+Use optional `model_id` and `reasoning_effort` fields to narrow the advertised
+model choice. Omitting them selects the first compatible advertised model and
+uses the stage's required effort when configured. Each worker can hold one
+assignment and each session can hold up to its advertised concurrency.
+
+The response contains the assignment ID, responsibility, model selection,
+applicable requirements and expiry, or an immediate `idle` response with a
+reason. Reusing the run ID under the same orchestrator identity returns its
+original outcome, including idle. Use a fresh run ID for a new decision.
+
+Pass the assignment ID to the intended worker. The worker sends its own
+credential to `POST /api/v2/assignments/<assignment-id>/claim`, then can reread
+its scoped context with `GET /api/v2/assignments/<assignment-id>/context`.
+Claim within five minutes of reservation. Claim starts a five-minute lease and
+returns an `X-Assignment-Token` response header. Keep the token in the worker
+session with its credential when using REST directly. The scoped MCP adapter holds
+this token inside the MCP process and returns the assignment context to the worker.
+
+## Checkpoint and recover a v2 assignment
+
+Send the worker's credential and `X-Assignment-Token` to
+`POST /api/v2/assignments/<assignment-id>/actions/progress`. Use a unique
+request ID and describe the saved work in the request body.
+
+```json
+{"request_id":"checkpoint-1","notes":"API change saved and ready for tests","artifact":"/private/project/work/attempt-1.patch"}
+```
+
+The artifact reference is optional. Use a file or link the project can retrieve
+after a worker session ends. Each new checkpoint renews the lease. Repeating the
+same request with its ID while the lease is active returns the saved receipt and
+expiry. Use a new request ID for each checkpoint. The server rejects stale tokens
+after expiration and reassignment, including tokens from the current worker's
+earlier assignments. A new claim includes the latest checkpoint for that stage
+and identifies the assignment and run that saved its notes. A notes-only
+checkpoint retains the most recent artifact for the stage, including across
+attempts. The `artifact_source` identifies the assignment, run and timestamp
+that saved the reference.
+
+Use the same body at `POST /api/v2/assignments/<assignment-id>/actions/blocker`
+to record a blocker and give up the claim. The task retains its stage. The PM can
+read the blocker in the plan and resolve it with the current plan revision.
+
+After a restart, register or refresh the orchestrator session. Read
+`GET /api/v2/orchestrator/sessions/<session-id>/recovery` and compare the
+assignment states with the host's child sessions. The recovery list exposes
+dispatch metadata and indicates whether a checkpoint or artifact exists. A
+session returning `idle` with `recovery_required` needs reconciliation before
+a new dispatch. Use a fresh run ID after recovery. Existing assignments claimed
+before leases were introduced can be reconciled after their original expiry.
+
+| Observed state | Body for `POST /api/v2/orchestrator/sessions/<session-id>/recovery/<assignment-id>` |
+| --- | --- |
+| Live reservation or claim from the same orchestrator identity | Send `{"state":"reserved"}` or `{"state":"claimed"}` after reconciling with the host. A live assignment continues to occupy a slot in the resumed session. Wait for its expiry if the child is missing. |
+| Expired launch or child without a saved artifact reference | Send `{"state":"lost_launch"}` or `{"state":"lost_child"}`. The stage becomes eligible again. The dispatch and saved checkpoints stay in history. |
+| Expired launch or child with a saved artifact reference | Include `"artifact_access":"available"` or `"artifact_access":"missing"` using the host's or PM's access check, including after a notes-only renewal. The hold stays in place until the check is reported. A missing artifact releases the hold and blocks the stage for PM review. |
+
+The PM can read checkpoint notes and the artifact reference at
+`GET /api/v2/tasks/<task-id>/recovery?responsibility=developer` or use
+`responsibility=qa` for review. After the PM resolves the blocker and unblocks
+the task, the next worker can recover the notes with the missing reference flagged.
+
+### Report and read execution history
+
+The v2 API records plan revisions, dispatch outcomes and the worker attempts
+attached to each reservation. An expired launch or worker keeps its own attempt
+with its interruption state. A later reservation has a fresh run ID. Developer
+attempt numbers continue across corrections. QA has its own sequence.
+
+| Reporter | Request |
+| --- | --- |
+| PM | Include an optional `execution` object in the existing plan or planning action request. It accepts a `run_id`, a `task_part` and observed model and measurement fields. Otherwise the server names the planning run from the task ID and revision. |
+| Orchestrator | Send `POST /api/v2/orchestrator/sessions/<session-id>/runs/<run-id>/execution` under the identity and original session that reserved the run. Report the launch observation. A restarted client using the same identity can use that original URL. |
+| Assigned worker | Send `POST /api/v2/assignments/<assignment-id>/execution` with the worker credential and the current `X-Assignment-Token`. Include the contribution and, when available, the task part, submission reference and proof reference. |
+
+Use a stable `request_id` for each report phase, `started` or `finished`.
+An identical retry returns the saved report. An attempt can have one report per
+phase. Finished reports require an outcome of `completed`, `failed` or
+`interrupted`. Worker reports require a live claim and leave its expiry
+unchanged. For example, a worker can send this body to report a contribution.
+
+```json
+{
+  "request_id": "work-finished",
+  "phase": "finished",
+  "outcome": "completed",
+  "observed_provider": "runtime-provider",
+  "observed_model": "runtime-model",
+  "task_part": "negative rounding",
+  "contribution": "Added the negative rounding case",
+  "submission_ref": "revision-b",
+  "proof_ref": "/private/project/rounding-test.txt"
+}
+```
+
+Send `observed_effort` when the runtime reports it. Include `usage` with
+`input_tokens` and `output_tokens`, or `cost` with `amount_microunits` and a
+three-letter `currency`, only for measured quantities. Omitted values remain
+null, including when a model was selected for launch but its runtime identity
+was unavailable.
+
+The PM reads the full managed task history at
+`GET /api/v2/tasks/<task-id>/executions`. It includes the server's assignment
+state, each reporter's observations, the PM's model requirement and the
+orchestrator's launch selection. A finished execution report records the
+reporter's outcome and references. Submission acceptance and review verdicts
+require separate actions. Pre-existing assignments can record execution data on
+their next claim, report or reconciliation. Earlier observations remain unknown.
+
+### Submit and review a specific change
+
+The assigned developer sends `POST /api/v2/assignments/<assignment-id>/complete`
+with their credential and current `X-Assignment-Token`. The body includes
+`request_id`, `contribution`, `base`, an exact `revision` or retrievable
+`patch_ref`, and the `test_results` and `gaps` lists. It also includes a
+`proof_ref` file or link when the claimed context shows `proof_required`.
+Keep referenced patches
+and proof in private project storage that QA and the human can open. Use a
+separate retained artifact for each changed patch or proof.
+
+A completed submission moves the task to `dev_done` and releases the hold.
+The next claimed QA assignment receives the submission and its existing
+history in context. The reviewer sends
+`POST /api/v2/assignments/<assignment-id>/review` with their credential and
+current assignment token. Include `request_id`, the `submission_id` from the
+submission's `execution_id`, an `approved` or `rejected` verdict, `findings`,
+a `developer_rating` from 1 to 5 and an optional `rating_comment`.
+
+When a submission includes proof, QA checks that both the reviewer and the
+human can retrieve it and records `proof_access` as `verified` or
+`inaccessible`. Inaccessible proof requires rejection. Omit `proof_access`
+when the submission has no proof. Approval moves the task to `qa_done`.
+Rejection returns it to `created` for another developer assignment with the
+prior findings available in context. Earlier developers remain ineligible to
+review the task. Each correction has its own submission and needs a fresh verdict.
+
+An identical retry with the original assignment credential and token returns the
+stored handoff. A different request or an expired assignment without a stored
+handoff cannot advance the task. The PM-facing
+`GET /api/v2/tasks/<task-id>/submissions` returns the retained submissions, proof
+references and attributed QA verdicts and ratings. The execution history
+provides the rest of the contribution history. QA ratings evaluate the specific
+developer submission. Human satisfaction is optional and separate.
 
 ## Reopen this repository’s development board
 

@@ -91,12 +91,16 @@ exclude = [
     "dashboard/screenshots/**/*",
 ]
 
+[tool.hatch.build.targets.wheel.force-include]
+"agents/client/headless_pm_client.py" = "agents/client/headless_pm_client.py"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "src/",
     "dashboard/",
     "setup/",
     "scripts/",
+    "agents/client/headless_pm_client.py",
     "README.md",
     "LICENSE", 
     "env-example",
