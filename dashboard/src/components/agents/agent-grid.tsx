@@ -1,7 +1,8 @@
 'use client';
 
+import { legacyWorkerAssignments, seenRecently } from '@/legacy/agent-status';
 import { useState, useMemo } from 'react';
-import { useApi } from '@/lib/hooks/useApi';
+import { useApi, useTasks } from '@/lib/hooks/useApi';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -45,8 +46,7 @@ interface AgentCardProps {
 }
 
 function AgentCard({ agent, onViewDetails }: AgentCardProps) {
-  const isOnline = agent.last_seen && 
-    new Date().getTime() - new Date(agent.last_seen).getTime() < 5 * 60 * 1000; // 5 minutes
+  const isOnline = seenRecently(agent.last_seen); // 5 minutes
 
   const skillLevel = agent.level || agent.skill_level || SkillLevel.Junior;
   const roleDisplayName = agent.role.replace('_', ' ').split(' ').map(word => 
@@ -136,7 +136,11 @@ export function AgentGrid({ filters }: AgentGridProps) {
     { staleTime: 10000, refetchInterval: 30000 }
   );
 
-  const agentsList = useMemo(() => agents || [], [agents]);
+  const { data: tasks } = useTasks();
+  const agentsList = useMemo(() => {
+    const assignments = legacyWorkerAssignments(tasks);
+    return (agents ?? []).map((agent) => ({ ...agent, current_task_id: assignments.get(agent.agent_id) }));
+  }, [agents, tasks]);
 
   // Filter agents based on provided filters
   const filteredAgents = useMemo(() => {
@@ -144,8 +148,7 @@ export function AgentGrid({ filters }: AgentGridProps) {
 
     return agentsList.filter(agent => {
       const skillLevel = agent.level || agent.skill_level || SkillLevel.Junior;
-      const isOnline = agent.last_seen && 
-        new Date().getTime() - new Date(agent.last_seen).getTime() < 5 * 60 * 1000;
+      const isOnline = seenRecently(agent.last_seen);
       
       // Search filter
       if (filters.search) {
@@ -214,8 +217,7 @@ export function AgentGrid({ filters }: AgentGridProps) {
   }
 
   const onlineAgents = filteredAgents.filter(agent => 
-    agent.last_seen && 
-    new Date().getTime() - new Date(agent.last_seen).getTime() < 5 * 60 * 1000
+    seenRecently(agent.last_seen)
   );
 
   const workingAgents = filteredAgents.filter(agent => agent.current_task_id);
@@ -232,7 +234,7 @@ export function AgentGrid({ filters }: AgentGridProps) {
           )}
         </h2>
         <div className="text-sm text-muted-foreground">
-          {onlineAgents.length} online • {workingAgents.length} working
+          {onlineAgents.length} online · {tasks ? `${workingAgents.length} working` : 'Work status unavailable'}
         </div>
       </div>
       

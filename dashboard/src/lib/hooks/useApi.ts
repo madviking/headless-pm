@@ -2,20 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { HeadlessPMClient } from '@/lib/api/client';
 import type { TaskStatus, DocumentType } from '@/lib/types';
 
-// Create a singleton instance of the API client to prevent re-initialization
-let apiClientInstance: HeadlessPMClient | null = null;
-
-const getApiClient = () => {
-  if (!apiClientInstance) {
-    apiClientInstance = new HeadlessPMClient(
-      process.env.NEXT_PUBLIC_API_URL,
-      process.env.NEXT_PUBLIC_API_KEY
-    );
-  }
-  return apiClientInstance;
-};
-
-const apiClient = getApiClient();
+const apiClient = new HeadlessPMClient();
 
 // Epic hooks
 export const useEpics = () => {

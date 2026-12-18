@@ -1,10 +1,10 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  const [Devtools, setDevtools] = useState<ComponentType<{ initialIsOpen?: boolean }> | null>(null);
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -20,10 +20,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
       })
   );
 
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'development') return;
+    let active = true;
+    // Keep diagnostics loading independent of dashboard hydration and sign-in.
+    void import('@tanstack/react-query-devtools').then(({ ReactQueryDevtools }) => {
+      if (active) setDevtools(() => ReactQueryDevtools);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       {children}
-      <ReactQueryDevtools initialIsOpen={false} />
+      {Devtools && <Devtools initialIsOpen={false} />}
     </QueryClientProvider>
   );
 }

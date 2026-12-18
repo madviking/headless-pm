@@ -11,6 +11,7 @@ import { AgentRole, TaskStatus, TaskDifficulty, TaskComplexity } from '@/lib/typ
 import { useEpics } from '@/lib/hooks/useApi';
 
 interface TaskFiltersProps {
+  initialStatus?: TaskStatus;
   onFiltersChange?: (filters: TaskFilters) => void;
 }
 
@@ -25,8 +26,8 @@ export interface TaskFilters {
   search?: string;
 }
 
-export function TaskFilters({ onFiltersChange }: TaskFiltersProps) {
-  const [filters, setFilters] = useState<TaskFilters>({});
+export function TaskFilters({ initialStatus, onFiltersChange }: TaskFiltersProps) {
+  const [filters, setFilters] = useState<TaskFilters>(initialStatus ? { status: initialStatus } : {});
   const { data: epics = [], isLoading: epicsLoading, error: epicsError } = useEpics();
 
   // Use useEffect to call onFiltersChange after state updates

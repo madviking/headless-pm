@@ -4,9 +4,28 @@ All notable changes to this project are documented in this file.
 
 This changelog follows a simple, human-curated format grouped by date and change type. Prefer clear, user-facing summaries over raw commit messages. Mark breaking changes explicitly.
 
+## 2026-12-18
+
+- Documentation
+  - Updated the [orchestration guide](README.md#start-an-orchestration-session) with a launch prompt, role and model selection, independent review, recovery and results from the dashboard build. Clarified when to use shared v1 or scoped v2 MCP.
+- Changed
+  - Added a scoped Overview with linked registration, worker, verified task, committed task, blocker and service counts from the corresponding dashboard views. Legacy Overview keeps its task and service summaries without estimated trends.
+- Fixed
+  - Isolated optional query Devtools loading from legacy dashboard sign-in and hydration.
+
 ## 2026-12-17
 
 - Added
+  - Added server-permitted v2 task planning actions with revision checks, preserved notes on conflicts and refreshes, and recovery guidance on stalled or rejected handoffs.
+  - Added a shared v2 run trace in Agents and Analytics with linked attempts, review handoff timing, task proof and run-level spend coverage.
+  - Added scoped Analytics comparisons for observed models, first-pass outcomes, corrections, QA scores and measurement coverage, with filters and links to task proof.
+  - Added scoped System Health diagnostics for workflow readiness, expired ownership and recorded service availability.
+  - Added a scoped v2 Agents page for current assignments, orchestrator inventory, and filterable attempt history with links to independent reviews and proof.
+  - Added scoped task history with assignment expiry, blockers, execution settings, independent verdicts and proof access from linked attempts.
+  - Added scoped model performance data for first-pass outcomes, rework, QA ratings, measured usage and verified-task cost with links to the contributing attempts.
+  - Added read-only v2 project and task views for operator grants, versioned instructions, model requirements and proof requests, with independent switch states and saved information visible.
+  - Added a bounded, role-scoped dashboard read for orchestrator capacity, live claims, expired holds and attempt history with contribution IDs.
+  - Added scoped v2 dashboard sign-in and task plan reads using the operator’s existing identity and grants.
   - Added manually configured, credential-scoped v2 MCP over stdio and Streamable HTTP for PM planning, dispatch, recovery, assignment claims, proof submission and independent review. The one-click connection continues to serve v1.
   - Added a typed Python client for credential-scoped v2 planning, assignment, proof and execution operations.
   - Added assignment-scoped v2 submissions and independent QA verdicts with retained change references, proof, results and developer ratings. Rejected work returns for correction and each new submission requires its own review.
@@ -23,7 +42,17 @@ This changelog follows a simple, human-curated format grouped by date and change
   - Added [one-click MCP setup](README.md#connect-codex-and-claude-code-in-one-step) for Codex and Claude Code on `v2`. It checks the running local API, keeps keys in the checkout and preserves existing connections.
   - Added stdio MCP tools to list and create epics and features so a PM can build a project backlog without switching clients.
 
+- Changed
+  - Rebuilt System Health around work readiness, role-specific diagnostics and direct assignment links. Refresh reports cleared issues and dates the last snapshot when current data is unavailable. The legacy view shows service observations.
+
 - Fixed
+  - Scoped planning drafts stay private to the active PM session across tabs and remain available after same-session reloads and conflicts.
+  - Scoped task detail preserves historical verdicts and proof access when a saved review has no developer rating.
+  - System Health reports a claimed assignment with a missing worker lease as unknown and shows no worker expiry time.
+  - Long orchestrator provider names wrap within the Agents inventory card on narrow screens.
+  - Restored automatic v1 dashboard reads for explicitly opted-in loopback installations using an existing server-side key. Legacy writes still require entering a key.
+  - Scoped task history shows the independent reviewer once they claim the review, while the verdict remains pending.
+  - The legacy dashboard enables sign-in only after JavaScript loads and keeps its API key out of native form submissions.
   - The typed Python client can claim and reread review assignments when proof collection is disabled and the PM omitted a proof request.
   - Python client calls propagate HTTP and connection failures. The standalone CLI still reports those failures with its existing diagnostics and exit code.
   - Notes-only v2 checkpoints retain the saved artifact and its original provenance across retries. Expired assignments with saved artifacts require an access check before redispatch.
@@ -32,6 +61,7 @@ This changelog follows a simple, human-curated format grouped by date and change
   - Corrected stdio resource reads, document authorship, mentions, service ownership and change polling for the current API.
 
 - Breaking Changes
+  - Remove the dashboard’s `NEXT_PUBLIC_API_KEY` setting. The [dashboard setup guide](dashboard/README.md) covers v1 key entry, optional private automatic reads and v2 configuration.
   - With the default v2 proof setting, releasing a pending plan requires a nonblank `proof_request`. Save the request on the plan before release, or set `PROOFS_ENABLED=false` for projects that allow releases without one.
   - Experimental v2 task context no longer accepts skill lists or returns skills, legacy role or difficulty. Remove `required_skills` from context JSON and use PM model requirements in place of `set-identity-skills`. Historical records and the v1 contract are preserved.
   - Stdio `create_task` now requires `feature_id`, `branch`, `target_role` and `difficulty` alongside title and description. Replace the former `role` and `skill_level` fields and refresh cached tool schemas. The REST API and Python CLI are unchanged.

@@ -1,23 +1,89 @@
-import axios, { AxiosError, AxiosInstance } from 'axios';
+import axios, { AxiosInstance } from 'axios';
 import { 
   Agent, Epic, Feature, Task, TaskComment, Document, 
   Mention, Service, ProjectContext, Changes,
   TaskStatus, AgentRole, SkillLevel, DocumentType
 } from '@/lib/types';
 
+let legacyCredential = '';
+let localLegacyReads = false;
+
+export class LegacyRequestError extends Error {
+  constructor(public readonly status: number | undefined, message: string) {
+    super(message);
+  }
+}
+
+interface LegacyServiceObservation {
+  id: number;
+  service_name: string;
+  status: 'up' | 'down' | 'starting';
+  last_heartbeat: string | null;
+  last_ping_at: string | null;
+}
+
+export function setLegacyCredential(credential: string) {
+  legacyCredential = credential;
+}
+
+async function readLocalLegacy<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const [resource, search] = path.split('?', 2);
+  const query = new URLSearchParams(search);
+  query.set('resource', resource);
+  try {
+    const response = await fetch('/api/legacy/read?' + query, {
+      headers: { 'X-Headless-PM-Local-Read': '1' },
+      mode: 'same-origin',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal,
+    });
+    if (!response.ok) throw new LegacyRequestError(response.status, 'Local dashboard read failed.');
+    return await response.json() as T;
+  } catch (error) {
+    if (error instanceof LegacyRequestError) throw error;
+    throw new LegacyRequestError(undefined, 'Local dashboard read failed.');
+  }
+}
+
+export async function connectLocalLegacyReads(signal: AbortSignal) {
+  const tasks = await readLocalLegacy<Task[]>('/tasks', signal);
+  if (!Array.isArray(tasks)) throw new LegacyRequestError(undefined, 'Invalid local tasks response.');
+  if (!signal.aborted) localLegacyReads = true;
+}
+
 export class HeadlessPMClient {
   private client: AxiosInstance;
 
-  constructor(baseURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:6969', apiKey?: string) {
-    const defaultDevApiKey = process.env.NODE_ENV !== 'production' ? 'XXXXXX' : undefined;
-    const apiKeyToUse = apiKey || process.env.NEXT_PUBLIC_API_KEY || defaultDevApiKey;
-    this.client = axios.create({
-      baseURL: `${baseURL}/api/v1`,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKeyToUse && { 'X-API-Key': apiKeyToUse })
+  constructor(baseURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:6969', private readonly apiKey?: string) {
+    this.client = axios.create({ baseURL: `${baseURL}/api/v1` });
+    this.client.interceptors.request.use((config) => {
+      const credential = apiKey ?? legacyCredential;
+      if (credential) config.headers.set('X-API-Key', credential);
+      if (!credential && localLegacyReads) {
+        throw new LegacyRequestError(403, 'Enter a v1 API key to make changes.');
       }
+      return config;
     });
+    this.client.interceptors.response.use(undefined, (failure: unknown) => {
+      if (failure instanceof LegacyRequestError) throw failure;
+      // Axios errors retain the request configuration, including credentials.
+      if (axios.isAxiosError(failure)) {
+        const status = failure.response?.status;
+        const detail = failure.response?.data?.detail;
+        throw new LegacyRequestError(status, typeof detail === 'string' ? detail : 'Legacy API request failed.');
+      }
+      throw new LegacyRequestError(undefined, 'Legacy API request failed.');
+    });
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    if (localLegacyReads && this.apiKey === undefined && !legacyCredential) {
+      return readLocalLegacy<T>(path);
+    }
+    const { data } = await this.client.get<T>(path);
+    return data;
   }
 
   // Agent endpoints
@@ -32,8 +98,7 @@ export class HeadlessPMClient {
   }
 
   async getAgents() {
-    const { data } = await this.client.get<Agent[]>('/agents');
-    return data;
+    return this.get<Agent[]>('/agents');
   }
 
   async deleteAgent(agentId: string) {
@@ -42,8 +107,7 @@ export class HeadlessPMClient {
 
   // Epic endpoints
   async getEpics() {
-    const { data } = await this.client.get<Epic[]>('/epics');
-    return data;
+    return this.get<Epic[]>('/epics');
   }
 
   async createEpic(name: string, description?: string, pmId?: string) {
@@ -62,8 +126,7 @@ export class HeadlessPMClient {
   // Feature endpoints
   async getFeatures(epicId?: number) {
     const url = epicId ? `/features/${epicId}` : '/features';
-    const { data } = await this.client.get<Feature[]>(url);
-    return data;
+    return this.get<Feature[]>(url);
   }
 
   async createFeature(epicId: number, name: string, description?: string) {
@@ -77,13 +140,11 @@ export class HeadlessPMClient {
 
   // Task endpoints
   async getTasks() {
-    const { data } = await this.client.get<Task[]>('/tasks');
-    return data;
+    return this.get<Task[]>('/tasks');
   }
 
   async getTasksByFeature(featureId: number) {
-    const { data } = await this.client.get<Task[]>(`/tasks/feature/${featureId}`);
-    return data;
+    return this.get<Task[]>(`/tasks/feature/${featureId}`);
   }
 
   async createTask(task: {
@@ -99,35 +160,9 @@ export class HeadlessPMClient {
   }
 
   async updateTaskStatus(taskId: number, status: TaskStatus, agentId: string) {
-    console.log('UpdateTaskStatus called with:', { taskId, status, agentId });
-    console.log('Status type:', typeof status);
-    console.log('Status value:', JSON.stringify(status));
-    
     const url = `/tasks/${taskId}/status?agent_id=${encodeURIComponent(agentId)}`;
-    const payload = { status };
-    
-    console.log('Request URL:', url);
-    console.log('Request payload:', JSON.stringify(payload));
-    console.log('Full API URL:', `${this.client.defaults.baseURL}${url}`);
-    
-    try {
-      const { data } = await this.client.put<Task>(url, payload);
-      console.log('UpdateTaskStatus success:', data);
-      return data;
-    } catch (error) {
-      console.error('UpdateTaskStatus error:', error);
-      const axiosError = error as AxiosError<any>;
-      const detail = axiosError.response?.data?.detail;
-      if (axiosError.response) {
-        console.error('Error response data:', axiosError.response.data);
-        console.error('Error response status:', axiosError.response.status);
-        console.error('Error response headers:', axiosError.response.headers);
-      }
-      if (typeof detail === 'string' && detail.trim().length > 0) {
-        throw new Error(detail);
-      }
-      throw error;
-    }
+    const { data } = await this.client.put<Task>(url, { status });
+    return data;
   }
 
   async addTaskComment(taskId: number, agentId: string, content: string) {
@@ -144,13 +179,11 @@ export class HeadlessPMClient {
     if (authorId) params.append('author_id', authorId);
     if (type) params.append('type', type);
     
-    const { data } = await this.client.get<Document[]>(`/documents?${params.toString()}`);
-    return data;
+    return this.get<Document[]>(`/documents?${params.toString()}`);
   }
 
   async getDocument(documentId: number) {
-    const { data } = await this.client.get<Document>(`/documents/${documentId}`);
-    return data;
+    return this.get<Document>(`/documents/${documentId}`);
   }
 
   async createDocument(document: {
@@ -173,7 +206,7 @@ export class HeadlessPMClient {
     params.append('unread_only', unreadOnly ? 'true' : 'false');
     
     console.log('Fetching mentions with params:', params.toString());
-    const { data } = await this.client.get<Mention[]>(`/mentions?${params.toString()}`);
+    const data = await this.get<Mention[]>(`/mentions?${params.toString()}`);
     console.log('Mentions response:', data);
     return data;
   }
@@ -186,7 +219,7 @@ export class HeadlessPMClient {
     params.append('unread_only', unreadOnly ? 'true' : 'false');
     
     console.log('Fetching mentions by role with params:', params.toString());
-    const { data } = await this.client.get<Mention[]>(`/mentions/by-role?${params.toString()}`);
+    const data = await this.get<Mention[]>(`/mentions/by-role?${params.toString()}`);
     console.log('Mentions by role response:', data);
     return data;
   }
@@ -197,8 +230,11 @@ export class HeadlessPMClient {
 
   // Service endpoints
   async getServices() {
-    const { data } = await this.client.get<Service[]>('/services');
-    return data;
+    return this.get<Service[]>('/services');
+  }
+
+  getServiceObservations() {
+    return this.get<LegacyServiceObservation[]>('/services');
   }
 
   async registerService(service: {
@@ -218,8 +254,7 @@ export class HeadlessPMClient {
 
   // Context and changes
   async getContext() {
-    const { data } = await this.client.get<ProjectContext>('/context');
-    return data;
+    return this.get<ProjectContext>('/context');
   }
 
   async getChanges(since: number, agentId?: string) {
@@ -227,12 +262,10 @@ export class HeadlessPMClient {
     params.append('since', since.toString());
     if (agentId) params.append('agent_id', agentId);
     
-    const { data } = await this.client.get<Changes>(`/changes?${params.toString()}`);
-    return data;
+    return this.get<Changes>(`/changes?${params.toString()}`);
   }
 
   async getChangelog(hours = 24) {
-    const { data } = await this.client.get(`/changelog?hours=${hours}`);
-    return data;
+    return this.get(`/changelog?hours=${hours}`);
   }
 }

@@ -57,6 +57,8 @@ class ModelCapability(str, Enum):
 
 
 ModelStage = Literal["developer", "qa"]
+PlanningTransition = Literal["release", "block", "unblock"]
+PLANNING_TRANSITIONS: tuple[PlanningTransition, ...] = ("release", "block", "unblock")
 
 
 class ModelRequirement(BaseModel):
@@ -128,13 +130,17 @@ def require_pm(principal: Principal) -> None:
         raise HTTPException(403, "PM responsibility required")
 
 
+def _can_plan(task: Task, *, allow_review: bool = False) -> bool:
+    return (task.locked_by_id is None and
+            (task.status in PLANNING_STAGES or (allow_review and task.status == TaskStatus.DEV_DONE)))
+
+
 def _task_for_write(session: Session, task_id: int, *, allow_review: bool = False) -> Task:
     tasks = lock_task_rows(session, Task.id == task_id)
     if not tasks:
         raise HTTPException(404, "Task not found")
     task = tasks[0]
-    valid_stage = task.status in PLANNING_STAGES or (allow_review and task.status == TaskStatus.DEV_DONE)
-    if (task.locked_by_id is not None or not valid_stage
+    if (not _can_plan(task, allow_review=allow_review)
             or session.get(AssignmentHold, task_id, with_for_update=True) is not None):
         raise HTTPException(409, "Task is outside the unclaimed planning stages")
     return task
@@ -251,8 +257,44 @@ def save_plan(session: Session, principal: Principal, task_id: int, request: Pla
     return _finish(session, principal, task, plan, task.status, prerequisites, notes, request.execution)
 
 
+def _planning_conflict(session: Session, task: Task, plan: TaskPlan, prerequisites: list[int],
+                       action: PlanningTransition, *, for_update: bool = False) -> str | None:
+    if action == "block":
+        return "Task is already blocked" if plan.blocker is not None else None
+    if action == "unblock":
+        return "Task is already unblocked" if plan.blocker is None else None
+
+    if plan.blocker is not None or task.status != TaskStatus.PENDING:
+        return "Only an unblocked pending task can be released"
+    policy = session.get(TaskContextPolicy, (task.id, Responsibility.DEVELOPER), with_for_update=for_update)
+    if not (task.title.strip() and task.description.strip() and task.branch.strip() and
+            policy and policy.acceptance_criteria and all(text.strip() for text in policy.acceptance_criteria)):
+        return "Release requires a title, description, branch and developer acceptance criteria"
+    if prerequisites:
+        condition = Task.id.in_(prerequisites)
+        dependencies = (lock_task_rows(session, condition) if for_update
+                        else list(session.exec(select(Task).where(condition))))
+        if len(dependencies) != len(prerequisites) or any(dep.status not in VERIFIED for dep in dependencies):
+            return "Release requires verified prerequisites"
+    if proofs_enabled() and not (read_proof_request(session, task.id, for_update=for_update) or "").strip():
+        return "Release requires a nonblank proof request"
+    return None
+
+
+def allowed_planning_actions(session: Session, principal: Principal, task: Task, plan: TaskPlan,
+                             prerequisites: list[int]) -> list[PlanningTransition]:
+    require_pm(principal)
+    if session.get(AssignmentHold, task.id) is not None:
+        return []
+    return [
+        action for action in PLANNING_TRANSITIONS
+        if _can_plan(task, allow_review=action == "unblock")
+        and _planning_conflict(session, task, plan, prerequisites, action) is None
+    ]
+
+
 def apply_planning_action(session: Session, principal: Principal, task_id: int,
-                          action: Literal["release", "block", "unblock"], request: PlanningAction) -> PlanView:
+                          action: PlanningTransition, request: PlanningAction) -> PlanView:
     require_pm(principal)
     task = _task_for_write(session, task_id, allow_review=action == "unblock")
     plan = session.get(TaskPlan, task_id, with_for_update=True)
@@ -260,27 +302,14 @@ def apply_planning_action(session: Session, principal: Principal, task_id: int,
         raise HTTPException(409, "Current task plan revision required")
     previous = task.status
     prerequisites = _prerequisites(session, task_id)
+    conflict = _planning_conflict(session, task, plan, prerequisites, action, for_update=True)
+    if conflict:
+        raise HTTPException(409, conflict)
     if action == "release":
-        if plan.blocker is not None or task.status != TaskStatus.PENDING:
-            raise HTTPException(409, "Only an unblocked pending task can be released")
-        policy = session.get(TaskContextPolicy, (task_id, Responsibility.DEVELOPER), with_for_update=True)
-        if not (task.title.strip() and task.description.strip() and task.branch.strip() and
-                policy and policy.acceptance_criteria and all(text.strip() for text in policy.acceptance_criteria)):
-            raise HTTPException(409, "Release requires a title, description, branch and developer acceptance criteria")
-        if prerequisites:
-            dependencies = lock_task_rows(session, Task.id.in_(prerequisites))
-            if len(dependencies) != len(prerequisites) or any(dep.status not in VERIFIED for dep in dependencies):
-                raise HTTPException(409, "Release requires verified prerequisites")
-        if proofs_enabled() and not (read_proof_request(session, task_id, for_update=True) or "").strip():
-            raise HTTPException(409, "Release requires a nonblank proof request")
         task.status = TaskStatus.CREATED
     elif action == "block":
-        if plan.blocker is not None:
-            raise HTTPException(409, "Task is already blocked")
         plan.blocker = request.notes
     else:
-        if plan.blocker is None:
-            raise HTTPException(409, "Task is already unblocked")
         plan.blocker = None
     plan.revision += 1
     return _finish(session, principal, task, plan, previous, prerequisites,

@@ -1,8 +1,10 @@
+import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 
 interface StatsWidgetProps {
   title: string;
+  href?: string;
   value: string | number;
   description?: string;
   icon?: React.ReactNode;
@@ -15,6 +17,7 @@ interface StatsWidgetProps {
 
 export function StatsWidget({
   title,
+  href,
   value,
   description,
   icon,
@@ -24,7 +27,9 @@ export function StatsWidget({
   return (
     <Card className={cn("", className)}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium">{title}</CardTitle>
+        <CardTitle className="text-sm font-medium">
+          {href ? <Link className="underline underline-offset-4" href={href}>{title}</Link> : title}
+        </CardTitle>
         {icon && <div className="text-muted-foreground">{icon}</div>}
       </CardHeader>
       <CardContent>

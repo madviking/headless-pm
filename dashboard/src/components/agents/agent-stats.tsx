@@ -1,10 +1,11 @@
 'use client';
 
-import { useApi } from '@/lib/hooks/useApi';
+import { legacyWorkerAssignments, seenRecently } from '@/legacy/agent-status';
+import { useTasks, useApi } from '@/lib/hooks/useApi';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Users, Activity, TrendingUp, Zap, BrainCircuit } from 'lucide-react';
-import { ConnectionType, SkillLevel } from '@/lib/types';
+import { Users, Activity, BrainCircuit, CheckCircle2 } from 'lucide-react';
+import { ConnectionType, SkillLevel, TaskStatus } from '@/lib/types';
 
 export function AgentStats() {
   const { data: agents, isLoading } = useApi(
@@ -13,12 +14,13 @@ export function AgentStats() {
     { staleTime: 10000, refetchInterval: 30000 }
   );
 
+  const { data: tasks } = useTasks();
   const agentsList = agents || [];
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[1, 2, 3, 4].map((i) => (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {[1, 2, 3].map((i) => (
           <Card key={i}>
             <CardHeader className="pb-2">
               <Skeleton className="h-4 w-24" />
@@ -33,12 +35,11 @@ export function AgentStats() {
     );
   }
 
-  const onlineAgents = agentsList.filter(agent => 
-    agent.last_seen && 
-    new Date().getTime() - new Date(agent.last_seen).getTime() < 5 * 60 * 1000 // 5 minutes
-  );
+  const now = Date.now();
+  const onlineAgents = agentsList.filter(({ last_seen }) => seenRecently(last_seen, now));
 
-  const workingAgents = agentsList.filter(agent => agent.current_task_id);
+  const assignments = legacyWorkerAssignments(tasks);
+  const workingAgents = agentsList.filter(({ agent_id }) => assignments.has(agent_id));
 
   const mcpAgents = agentsList.filter(agent => agent.connection_type === ConnectionType.MCP);
 
@@ -48,11 +49,10 @@ export function AgentStats() {
     [SkillLevel.Principal]: agentsList.filter(a => (a.level || a.skill_level) === SkillLevel.Principal).length,
   };
 
-  const averagePerformance = Math.floor(Math.random() * 20) + 80; // Mock data
-  const totalTasksToday = Math.floor(Math.random() * 50) + 20; // Mock data
+  const committedTasks = tasks?.filter(({ status }) => status === TaskStatus.Committed).length;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">Total Agents</CardTitle>
@@ -72,43 +72,23 @@ export function AgentStats() {
           <Activity className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold">{workingAgents.length}</div>
-          <p className="text-xs text-muted-foreground">
-            {workingAgents.length > 0 ? 
-              `${Math.round((workingAgents.length / agentsList.length) * 100)}% utilization` :
-              'No active tasks'
-            }
-          </p>
+          <div className="text-2xl font-bold">{tasks ? workingAgents.length : '—'}</div>
+          <p className="text-xs text-muted-foreground">Workers with a locked task under work</p>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">Tasks Completed</CardTitle>
-          <TrendingUp className="h-4 w-4 text-muted-foreground" />
+          <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold">{totalTasksToday}</div>
-          <p className="text-xs text-muted-foreground">
-            +12% from yesterday
-          </p>
+          <div className="text-2xl font-bold">{committedTasks ?? '—'}</div>
+          <p className="text-xs text-muted-foreground">Tasks with committed status</p>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-          <CardTitle className="text-sm font-medium">Avg Performance</CardTitle>
-          <Zap className="h-4 w-4 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold">{averagePerformance}%</div>
-          <p className="text-xs text-muted-foreground">
-            Team performance score
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card className="md:col-span-2 lg:col-span-4">
+      <Card className="md:col-span-2 lg:col-span-3">
         <CardHeader>
           <CardTitle className="text-sm font-medium">Team Composition</CardTitle>
         </CardHeader>
@@ -165,7 +145,7 @@ export function AgentStats() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-blue-600">Working:</span>
-                  <span className="font-semibold">{workingAgents.length}</span>
+                  <span className="font-semibold">{tasks ? workingAgents.length : '—'}</span>
                 </div>
               </div>
             </div>

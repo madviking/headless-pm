@@ -220,6 +220,49 @@ def _candidate_stages(session: Session, roles: set[Responsibility]):
     ).all()
 
 
+def stage_readiness_issue(
+    session: Session, task_id: int, role: Responsibility, *, for_update: bool = False,
+) -> Literal["missing_stage_context", "unverified_prerequisite"] | None:
+    policy = session.get(TaskContextPolicy, (task_id, role), with_for_update=for_update)
+    if policy is None or not policy.acceptance_criteria or session.get(
+        RoleInstructions, (role, policy.instruction_version),
+    ) is None:
+        return "missing_stage_context"
+    dependencies = session.exec(
+        select(Task.status).select_from(TaskPrerequisite)
+        .outerjoin(Task, Task.id == TaskPrerequisite.prerequisite_id)
+        .where(TaskPrerequisite.task_id == task_id)
+    )
+    if any(status not in VERIFIED for status in dependencies):
+        return "unverified_prerequisite"
+    return None
+
+
+def has_active_credential(identity_id):
+    return select(Credential.id).where(
+        Credential.identity_id == identity_id, Credential.revoked_at.is_(None),
+    ).exists()
+
+
+def credentialed_workers():
+    return select(Identity, ResponsibilityGrant.responsibility).join(
+        ResponsibilityGrant, ResponsibilityGrant.identity_id == Identity.id,
+    ).where(
+        ResponsibilityGrant.responsibility.in_((Responsibility.DEVELOPER, Responsibility.QA)),
+        has_active_credential(Identity.id),
+    )
+
+
+def session_occupancy(session: Session, assignments, inventory: OrchestratorSession) -> int:
+    return sum(
+        item.orchestrator_id == inventory.identity_id and (
+            item.session_key == inventory.session_key
+            or session.get(AssignmentReconciliation, (item.id, inventory.identity_id, inventory.session_key)) is not None
+        )
+        for item, _ in assignments
+    )
+
+
 def _reserve_stage(
     session: Session, dispatch: AssignmentDispatch, inventory: OrchestratorSession,
     request: ReserveInput, worker: Identity, roles: set[Responsibility],
@@ -233,17 +276,7 @@ def _reserve_stage(
         plan = session.get(TaskPlan, task_id, with_for_update=True)
         if plan is None or plan.blocker is not None or session.get(AssignmentHold, task_id) is not None:
             continue
-        policy = session.get(TaskContextPolicy, (task_id, role), with_for_update=True)
-        if policy is None or not policy.acceptance_criteria or session.get(
-            RoleInstructions, (role, policy.instruction_version),
-        ) is None:
-            continue
-        dependencies = session.exec(
-            select(Task.status).select_from(TaskPrerequisite)
-            .outerjoin(Task, Task.id == TaskPrerequisite.prerequisite_id)
-            .where(TaskPrerequisite.task_id == task_id)
-        )
-        if any(status not in VERIFIED for status in dependencies):
+        if stage_readiness_issue(session, task_id, role, for_update=True):
             continue
         if role == Responsibility.QA and not _independent_reviewer(session, task_id, worker):
             continue
@@ -284,14 +317,7 @@ def _dispatch(
     if any(_needs_reconciliation(session, item, _expiry(item, lease), now,
                                  principal.identity_id, dispatch.session_key) for item, lease in active):
         return "recovery_required"
-    in_flight = sum(
-        item.orchestrator_id == principal.identity_id and (
-            item.session_key == dispatch.session_key
-            or session.get(AssignmentReconciliation, (item.id, principal.identity_id, dispatch.session_key)) is not None
-        )
-        for item, _ in active
-    )
-    if in_flight >= inventory.available_concurrency:
+    if session_occupancy(session, active, inventory) >= inventory.available_concurrency:
         return "no_available_slots"
     if not inventory.models:
         return "no_models"
@@ -300,13 +326,8 @@ def _dispatch(
         AssignmentHold.worker_identity_id == worker.id,
     )).first() is not None:
         return "worker_unavailable"
-    roles = set(session.exec(select(ResponsibilityGrant.responsibility).where(
-        ResponsibilityGrant.identity_id == worker.id,
-        ResponsibilityGrant.responsibility.in_((Responsibility.DEVELOPER, Responsibility.QA)),
-    )))
-    if not roles or session.exec(select(Credential.id).where(
-        Credential.identity_id == worker.id, Credential.revoked_at.is_(None),
-    )).first() is None:
+    roles = {role for _, role in session.exec(credentialed_workers().where(Identity.id == worker.id))}
+    if not roles:
         return "worker_unavailable"
     return _reserve_stage(session, dispatch, inventory, request, worker, roles)
 

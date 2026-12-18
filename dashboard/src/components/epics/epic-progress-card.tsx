@@ -7,9 +7,10 @@ import { Users, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
 
 interface EpicProgressCardProps {
   epic: Epic;
+  completionLabel?: string;
 }
 
-export function EpicProgressCard({ epic }: EpicProgressCardProps) {
+export function EpicProgressCard({ epic, completionLabel = 'Completed' }: EpicProgressCardProps) {
   const totalTasks = epic.task_count || 0;
   const completedTasks = epic.completed_task_count || 0;
   const inProgressTasks = epic.in_progress_task_count || 0;
@@ -68,7 +69,7 @@ export function EpicProgressCard({ epic }: EpicProgressCardProps) {
               <CheckCircle2 className="h-4 w-4 mr-1" />
             </div>
             <div className="text-2xl font-bold">{completedTasks}</div>
-            <div className="text-xs text-muted-foreground">Completed</div>
+            <div className="text-xs text-muted-foreground">{completionLabel}</div>
           </div>
         </div>
 

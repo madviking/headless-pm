@@ -23,6 +23,7 @@ from src.api.identity_routes import router as identity_router
 from src.api.orchestrator_routes import router as orchestrator_router
 from src.api.assignment_context_routes import router as assignment_context_router
 from src.api.execution_routes import router as execution_router
+from src.api.dashboard_routes import router as dashboard_router
 from src.api.submission_routes import router as submission_router
 from src.api.task_planning_routes import router as task_planning_router
 from src.api.changes_routes import router as changes_router
@@ -255,6 +256,7 @@ app.include_router(identity_router)
 app.include_router(orchestrator_router)
 app.include_router(assignment_context_router)
 app.include_router(execution_router)
+app.include_router(dashboard_router)
 app.include_router(submission_router)
 app.include_router(task_planning_router)
 

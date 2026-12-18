@@ -31,7 +31,10 @@ class SubmissionInput(BaseModel):
         return self
 
 
-class ReviewInput(BaseModel):
+DeveloperRating = Annotated[int, Field(ge=1, le=5, strict=True)]
+
+
+class ReviewDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: RunID
@@ -39,8 +42,11 @@ class ReviewInput(BaseModel):
     verdict: Literal["approved", "rejected"]
     findings: Contribution
     proof_access: Literal["verified", "inaccessible"] | None = None
-    developer_rating: Annotated[int, Field(ge=1, le=5, strict=True)]
     rating_comment: Contribution | None = None
+
+
+class ReviewInput(ReviewDetails):
+    developer_rating: DeveloperRating
 
 
 class HandoffExecution(BaseModel):
@@ -61,8 +67,12 @@ class ReviewView(ReviewInput, HandoffExecution):
     pass
 
 
+class HistoricalReviewView(ReviewDetails, HandoffExecution):
+    developer_rating: DeveloperRating | None = None
+
+
 class SubmissionHistoryEntry(SubmissionView):
-    review: ReviewView | None = None
+    review: HistoricalReviewView | None = None
 
 
 def _attribution(execution: ExecutionAttempt, recorded_at: datetime) -> HandoffExecution:
@@ -107,7 +117,10 @@ def task_submissions(
     if not submissions:
         return []
     reviews = {
-        review.submission_id: review_view(review, execution)
+        review.submission_id: HistoricalReviewView(
+            **_attribution(execution, review.recorded_at).model_dump(),
+            submission_id=review.submission_id, **review.body,
+        )
         for review, execution in session.exec(
             select(SubmissionReview, ExecutionAttempt)
             .join(ExecutionAttempt, SubmissionReview.execution_id == ExecutionAttempt.id)

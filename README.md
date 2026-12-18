@@ -1,73 +1,92 @@
 # Headless PM
 
-Headless PM coordinates work across coding agents. **The project should remember everything the team needs. Each agent should start with only what it needs for one assignment.**
+Headless PM gives coding agents a shared project board over MCP (Model Context Protocol). **One orchestrator session runs the queue.** It launches a fresh agent for each assignment, waits for the result and moves the work through independent review. The board keeps the plan, decisions and evidence so the next agent can pick up where the last one stopped.
 
-On `v2`, **MCP (Model Context Protocol) is the primary way agents connect.** Codex and Claude Code share a backlog, so a PM can plan in one client, a developer can implement in another, and QA can verify the result in a fresh session.
-
-[Try MCP on `v2`](#connect-codex-and-claude-code-in-one-step) · [See the planned handoff](#how-v2-will-handle-the-same-task) · [Run stable v1 on `main`](#run-v1-locally)
+[Connect Codex and Claude Code](#connect-codex-and-claude-code-in-one-step) · [Start an orchestration session](#start-an-orchestration-session) · [Explore the dashboard](dashboard/README.md) · [Run stable v1](#run-v1-locally)
 
 ## Why v2 exists
 
-In v1, we worked hard to keep agent sessions alive. A long-running session knew where the relevant code lived, which decisions the team had made and what the last test run showed. When it ended, the next agent often had to reconstruct that context from chat, project documentation and a task marked `dev_done`.
+In v1, teams often kept a session open for each role or launched workers on a timer. That made it easy to start an empty session and hard to tell whether a worker still owned a task after a crash. With one foreground orchestrator, the host launches a child only when there is work for it. Headless PM supplies the assignment and keeps its history. The host supplies the models, child sessions and completion notifications.
 
-V2 moves that knowledge into the project and gives each run a narrower focus. A good handoff lets the developer close their terminal and lets QA start with **what was promised, which change to test and what the developer already checked**. The rest of the project history stays available on demand.
-
-### Documentation belongs with the task
-
-Suppose the task is “Cancel a pending invitation.” The PM finds the rule in the membership guide once and links the exact section to the task. Each participant needs a different part of the story.
-
-| Who | What they need to start |
-| --- | --- |
-| Orchestrator | Released assignment ID, responsibility, model requirements and available capacity |
-| PM | The user request and the rule that accepted invitations must stay accepted |
-| Developer | Both acceptance criteria, the relevant guide section and pointers to the invitation handler and tests |
-| QA | The criteria, the submitted change and how to reproduce both cases |
-| Developer after a failed review | The affected revision, the failing steps and the expected result |
-
-Keep the rule in the guide. Record the decision and a precise reference on the task. An agent can open that section, follow related references if needed and flag a stale link. This avoids asking every new session to scan the entire docs directory to rediscover one rule. Repository instructions still apply.
-
-### Doesn’t this just burn more tokens?
-
-**A short handoff can save tokens by replacing repeated searches.** In the invitation example, three separate runs might each read the planning discussion and search several guides. With the rule and its source attached to the task, all three can go straight to the relevant section. The developer can focus on the code and QA can look for cases the developer missed.
-
-Tool calls, handoffs and idle runs also consume tokens. For a small, self-contained fix, that overhead can outweigh the savings. The useful comparison is **total tokens per verified task**. We haven’t measured the net savings yet.
-
-### What changes in the workflow
-
-| Decision | v1 | v2 design |
-| --- | --- | --- |
-| When does an agent run? | A session stays open and waits for work, often with a polling script or tmux. | One orchestrator session launches fresh workers for eligible assignments and waits for completion. An idle session ends without launching a worker. |
-| Who does what? | Each agent registers a role and seniority and follows a local role file. | Headless PM recognizes the agent, checks its permissions and assigns a responsibility for this run. |
-| What makes a handoff complete? | The team follows instructions to update status and record notes. | The server checks ownership, collects a proof file or link when enabled and ties the verdict to a specific submission. |
-
-The **PM** defines and releases work on the board. A separate **orchestrator** registers the models it can launch, selects a suitable model and records each contribution. It passes the assignment ID to a fresh **developer** or **QA** session. Workers retrieve instructions directly through MCP. Contributors cannot review their own changes.
-
-The [v2 planning API](#plan-and-release-a-task-with-a-v2-credential) uses two independent settings, both on by default. `MODEL_CAPABILITY_ENABLED` applies the PM's minimum capability and reasoning effort to model matching. `PROOFS_ENABLED` requires a plain-language proof request at release. The [transition plan](docs/development/V2_TRANSITION_PLAN.md) covers proof delivery, review and ratings.
-
-### Why MCP is the primary connection
-
-With the v1 Python client, each agent had to learn shell commands and interpret their output. MCP lets Codex and Claude Code discover the same operations and required inputs directly from Headless PM. Today those operations include creating a task and locking it. The goal is for either client to ask for its next assignment with the same short prompt, even after an operator changes its responsibilities on the server.
+Consider a developer who fixes a bug and closes the session. A fresh reviewer needs the acceptance criteria, the exact patch and a way to check the result. If the review fails, a replacement developer needs the failed case too. All of that travels through the board, so the orchestrator can hand off an ID without retelling the project history.
 
 ## What you can use today
 
-**`v2` is under development.** The one-click MCP setup uses the v1 REST API and explicit registration and locking. The manual scoped MCP path supports server-assigned work on isolated v2 boards. Unattended handoffs still need pilot verification.
+**The `v2` branch is under development.** We use the orchestration workflow on our v1 development board. We test the new v2 permissions and recovery features on isolated boards.
 
-Use the dashboard to see the project and the Headless PM CLI for administration, diagnostics and existing scripts. Agents using MCP can skip copying the Python client and role files into each repository.
-
-| On this branch | Status |
+| Choose a path | How it works |
 | --- | --- |
-| [One-click local MCP setup for Codex and Claude Code](#connect-codex-and-claude-code-in-one-step) using the v1 API | Available for testing on `v2` |
-| [Server-managed identities and responsibility grants](#provision-a-v2-identity-locally) | Available for testing on `v2` |
-| [Credential-scoped orchestrator inventory](#register-an-orchestrator-session) | Available for testing through v2 REST |
-| [Versioned instructions and task context](#configure-v2-task-context-locally) | Available for testing on `v2` |
-| [Credential-scoped PM task planning](#plan-and-release-a-task-with-a-v2-credential) | Available for testing on `v2` |
-| [Per-stage model requirements](#match-models-for-a-released-stage) | Available for testing through v2 REST |
-| [Identity-bound assignment reservations and claims](#reserve-and-claim-a-v2-assignment) | Available for testing through v2 REST |
-| v1 API and Python client from registration to QA pickup | Verified on local SQLite |
-| [v1 lifecycle tests and comparison of the Python client with Streamable HTTP](docs/development/V1_BASELINE.md) | Verified with isolated tests |
-| [Role-scoped assignment tools over stdio and Streamable HTTP](#connect-to-scoped-v2-mcp-manually) | Available for testing with disposable boards and provisioned credentials |
-| Orchestrator inventory, execution history, proof and ratings in the existing dashboard | Planned |
-| Cross-client orchestration pilot, migration and rollback rehearsal | Planned |
+| [One-click MCP setup](#connect-codex-and-claude-code-in-one-step) | Codex and Claude Code share a v1 key. Agents register separately, read tasks by ID and lock them explicitly. The team follows the role boundaries below by convention. |
+| [Scoped v2 MCP](#connect-to-scoped-v2-mcp-manually) | Each participant has a separate credential. The server checks grants, reserves work for an intended identity and links proof and review to the submitted change. We verified this flow over stdio and Streamable HTTP. |
+| [Dashboard](dashboard/README.md) | The v2 views show current assignments, run history, model results, proof and stalled work. The v1 view can load automatically on a [private local installation](dashboard/README.md#automatic-reads-on-a-private-local-installation). |
+
+Keep existing projects on v1 while testing. Before switching live writers, each desktop host must demonstrate that it can give fresh children separate credentials. The [native pilot, migration and rollback rehearsals](docs/development/V2_TRANSITION_PLAN.md#implementation-order-and-checks) are still ahead.
+
+## Start an orchestration session
+
+### 1. Have the PM prepare the board
+
+Use a separate PM session. Record the authorized tasks, dependencies, priority, correction limits and stop condition on the board. Give each task acceptance criteria, relevant references and a plain-language proof request. Release the first ready task and put the run instructions in its notes.
+
+For example, “Cancel a pending invitation without changing an accepted invitation” is the acceptance criterion. “Link the test results for both invitation states” is the proof request. QA and the human judge the evidence.
+
+| Role | Responsibility |
+| --- | --- |
+| PM | Define the work, set model requirements, release ready tasks and resolve blockers on the board. Leave worker launches to the orchestrator. |
+| Orchestrator | Register available models and capacity, choose an eligible stage, launch one child and wait. Leave scope, implementation and verdicts to the other roles. |
+| Developer | Retrieve one assignment, save progress and submit the exact change, test results, gaps and proof. |
+| QA | Reproduce the result, open the proof and approve or reject that submission. Rate the developer’s contribution separately from human satisfaction. Anyone who contributed to the task is ineligible to review it. |
+
+### 2. Choose a model for each stage
+
+Use the PM’s explicit stage requirements first. In scoped v2, the orchestrator [advertises its inventory](#register-an-orchestrator-session) and [checks compatible models](#match-models-for-a-released-stage). If none qualifies, report the gap to the PM. Refresh the inventory while the session is active.
+
+On our v1 board we requested `gpt-6.2-sol` for frontend and backend development and `gpt-6.3-astra` for PM and independent QA. When a stage omitted reasoning effort, we mapped the legacy difficulty field to a default effort (`junior` → low, `senior` → medium, `principal` → high). Record your own mapping in the PM authorization.
+
+The v2 server has two independent switches, both on by default.
+
+| Setting | When enabled | When disabled |
+| --- | --- | --- |
+| `MODEL_CAPABILITY_ENABLED` | Match the configured minimum capability and reasoning effort for the stage. | Allow available models regardless of those requirements. Role and ownership checks still apply. |
+| `PROOFS_ENABLED` | Require a [proof request](#request-proof-before-release) at release and a file or link at submission. | Allow both to be omitted. QA still reviews the change. |
+
+### 3. Launch one foreground orchestrator
+
+For the **one-click v1 connection**, use a host that can launch fresh subagents and wait for them. Start a new session with this prompt, substituting a unique run ID and the ID of the task containing the PM authorization.
+
+> Act only as orchestrator for run `<run ID>`. Connect to Headless PM through MCP, verify the project and read the PM authorization on task `<task ID>`. Record available models, reasoning settings and capacity. Follow the stage requirements and use the approved role and difficulty defaults only for missing settings. Reconcile active children, locks and prior submissions before launching anyone.
+>
+> In this shared checkout, launch one fresh child at a time without inheriting the planning conversation. Pass only the role, task ID, run ID, attempt and a generic instruction to retrieve the work through MCP. Wait for completion, verify the board state and proof, record the handoff and continue in this session. Send submitted work to independent QA. Ask a separate PM to decide releases and corrections when due.
+>
+> Continue with eligible work if another task is blocked. Stop at the agreed boundary, on an operator stop, on unsafe ownership or when no authorized action can advance the run. Record the reason, remaining work and next safe action. Never launch a child just to look for work.
+
+On v1, the orchestrator registers as `architect` to write run documents. Workers read `headless-pm://tasks/list` for current status and locks. Keep the standing authorization on the task because `headless-pm://documents/recent` returns only the latest 20 documents. The [worker procedure](docs/development/FIRST_ORCHESTRATION.md#worker-procedure-on-v1) explains how to lock a specific task and preserve notes. The [core build guide](docs/development/CORE_BUILD.md) documents this repository’s conventions. Its original task list is complete.
+
+For **scoped v2**, use [the reservation and claim flow](#connect-to-scoped-v2-mcp-manually). Pass the returned assignment ID to the intended worker. The worker claims it with its own credential. Keep keys and claim tokens out of prompts and board entries.
+
+### 4. Check the handoff and resume safely
+
+After each child returns, verify the owner, stage, attempt and evidence. Record the outcome and the next eligible action. On the shared v1 board we use the following rules.
+
+| Board state | Next action |
+| --- | --- |
+| `dev_done` | Send the exact submission to a fresh, independent reviewer before further edits to the checkout. |
+| `created` and prerequisites verified | Launch the assigned role for that task. |
+| `pending` with a release or correction due | Ask a separate PM to check the authorization, prior verdicts and proof. Continue unrelated work if a task is blocked. |
+| `under_work` or locked | Reconcile with the running child. Wait for a live owner. Refer an abandoned lock to the PM. |
+| `qa_done` | Preserve the verdict and check which tasks it unblocks. End only when the run’s stop condition holds. |
+
+If the host exits, restart with the same run instructions and reconcile first. Scoped v2 provides [lease recovery](#checkpoint-and-recover-a-v2-assignment) and [automatic stage transitions after review](#submit-and-review-a-specific-change).
+
+In the scoped dashboard, open **Agents** to see who is working, **Tasks** to inspect a submission and its proof, **Analytics** to compare first reviews and corrections, and **System Health** to diagnose stalled work. Separate requested settings from observed model use. Report unknown usage and cost as unavailable.
+
+## What happened when we ran it
+
+In December 2026 we used one foreground session to build the v2 dashboard on our shared v1 board. All **13 planned tickets** passed independent QA. Seven of the 12 implementation tickets passed on the first review. The thirteenth ticket verified the integrated workflow. A priority fix for local v1 dashboard access ran separately.
+
+The orchestrator launched 56 children for the planned work and two for the priority fix. It needed no reminder to continue. The supervising agent flagged two review issues, and a PM released an abandoned lock after the host stopped a reviewer.
+
+The median time from a child returning to the next dispatch was about 13 seconds across 53 handoffs in the planned work. The host did not report actual model use, tokens or spend, so we could measure handoffs and review outcomes but could not establish cost savings.
 
 ## Connect Codex and Claude Code in one step
 
@@ -106,15 +125,15 @@ The installer checks the API with an authenticated read, then registers `headles
 - **Recover.** Run `python setup/mcp_stdio.py --check` to diagnose a missing dependency, wrong key or unavailable API. Rerunning setup skips matching entries and preserves conflicting ones. If one CLI fails, the other may already be configured. Check for project settings that shadow the user entry.
 - **Remove.** Run `codex mcp remove headless-pm` and `claude mcp remove --scope user headless-pm` for the entries you installed. Remove them before moving the checkout or switching it back to `main`.
 
-In isolated tests, both client CLIs passed setup, repeat setup and removal. The MCP SDK launched each saved configuration and exercised the original 12 tools and six resources against a local SQLite API. We used the four additional planning tools below to load this project's transition plan through MCP. Desktop sessions, unattended access and separate v2 credentials still need pilot verification.
+In isolated tests, both client CLIs passed setup, repeat setup and removal. The MCP SDK launched each saved configuration against a local SQLite API. We used the planning tools below to load this project’s transition plan through MCP. The [native pilot](#what-remains-for-the-native-pilot) covers desktop delegation and separate child credentials.
 
 ### Try a handoff through MCP
 
-Use a disposable queue and a separate session for each participant. Ask your client to call `get_project_context` first and check the project name. The following steps use the tools available today. For a larger project, save the plan with `create_document` and link each task to its feature.
+This manual walkthrough uses the shared v1 connection. Use a disposable queue and a separate session for each participant. Ask your client to call `get_project_context` first and check the project name. The following steps use the tools available today. For a larger project, save the plan with `create_document` and link each task to its feature.
 
 1. **PM** — Call `register_agent` as `planner` with role `pm`. Check `list_epics` and `list_features`. Use `create_epic` and `create_feature` if needed. Create “Cancel a pending invitation” with `create_task`, the returned `feature_id`, description “Allow cancellation only while pending”, `target_role=backend_dev`, `difficulty=senior` and `branch=feature/cancel-invite`. The branch name is just a task field. Check the pending task at `headless-pm://tasks/list` and release it with `update_task_status` set to `created`.
 2. **Developer** — Register as `builder` with role `backend_dev` and `skill_level=senior`. Call `get_next_task`, confirm the task ID and call `lock_task`. After a successful lock, use `update_task_status` to mark it `under_work`. For this demo, set it to `dev_done` with notes saying “Simulated handoff only”. For real work, include the change reference, test results and any gaps.
-3. **QA** — Register as `reviewer` with role `qa`. Call `get_next_task` and check that the same task appears. Read its notes through `headless-pm://tasks/list`. Today the reviewer depends on what the developer put in those notes. The [planned workflow](#how-v2-will-handle-the-same-task) ties each review to a retrievable submission.
+3. **QA** — Register as `reviewer` with role `qa`. Call `get_next_task` and check that the same task appears. Read its notes through `headless-pm://tasks/list`. Today the reviewer depends on what the developer put in those notes. The [scoped v2 workflow](#how-v2-handles-a-failed-review) ties each review to a retrievable submission.
 
 ## Connect to scoped v2 MCP manually
 
@@ -131,9 +150,11 @@ The assigned worker calls `get_assignment` once and uses `get_context` for later
 
 The [one-click installer](#connect-codex-and-claude-code-in-one-step) and `setup/mcp_stdio.py` continue to provide the shared v1 connection. For a live v2 cutover, the host must demonstrate independent credential injection for fresh child sessions. Keep secrets in the host's credential mechanism. See the [transport inventory](docs/development/V1_BASELINE.md#scoped-v2-transport-support) for supported entry points.
 
-## How v2 will handle the same task
+## How v2 handles a failed review
 
-The [scoped MCP connection](#connect-to-scoped-v2-mcp-manually) exposes the v2 operations for isolated testing. For this repository's current v1 board, use the [core build guide](docs/development/CORE_BUILD.md). The [first rehearsal](docs/development/FIRST_ORCHESTRATION.md) shows how to limit a run to one implementation.
+### Documentation belongs with the task
+
+Suppose the task is “Cancel a pending invitation.” The PM links the exact section of the membership guide that says accepted invitations must stay accepted. Each worker can open the same rule without searching old chats. Here is how [scoped MCP](#connect-to-scoped-v2-mcp-manually) handles a failed review on an isolated board.
 
 1. **Plan.** The PM releases “Cancel a pending invitation.” A pending invitation can be cancelled. An accepted one must stay accepted. The PM requests a link to test results for both cases and sets the model requirements.
 2. **Dispatch and implement.** The orchestrator registers available models and reserves an eligible assignment. It launches a child with the assignment ID. The developer claims it through MCP, saves a checkpoint and submits patch A with its base revision and proof link.
@@ -141,30 +162,11 @@ The [scoped MCP connection](#connect-to-scoped-v2-mcp-manually) exposes the v2 o
 4. **Correct.** A fresh developer run receives the finding, adds a regression test and submits patch B. A verdict on A cannot apply to B.
 5. **Verify.** A reviewer who contributed to neither patch checks both criteria against B. The server keeps both submissions, their execution histories, ratings and verdicts. Passing QA grants no permission to commit, merge or deploy.
 
-An illustrative rework assignment might look like this.
+Headless PM stores the instructions, checkpoints, review findings and references. Keep each patch and proof in a location the next worker can access. If the work is missing, report a blocker to the PM.
 
-```json
-{
-  "task": 1, "responsibility": "developer", "run_id": "run-42",
-  "instructions": "developer@3", "context": "membership/invitations",
-  "criteria": ["Cancel pending invitations", "Preserve accepted invitations"],
-  "references": ["Membership guide → Invitation states"],
-  "proof_request": "Link to test results for both cases.",
-  "artifact": "patch-A", "feedback": "Accepted invitations can still be cancelled",
-  "actions": ["get_context", "report_progress", "report_blocker", "complete_assignment"],
-  "expires_at": "2027-01-15T10:30:00Z"
-}
-```
+An `idle` response describes one reservation attempt. Check its reason. For example, `recovery_required` calls for reconciliation. If no eligible stage, active child or PM decision remains, record the outcome and end the session.
 
-An empty queue returns immediately and the session ends.
-
-```json
-{"status": "idle", "reason": "no_eligible_stage"}
-```
-
-Headless PM will store versioned instructions, decisions, checkpoints, review findings and evidence. Repository rules still apply. Code lives in the repository or an approved patch store, with an immutable reference on the submission. If a replacement cannot retrieve the work, it reports a blocker for the PM.
-
-### Pilot checklist · planned, unverified
+## What remains for the native pilot
 
 1. **Isolate the server.** Start a dedicated instance with copied data and a separate workspace. The current installer connects to v1. Use the [manual scoped connection](#connect-to-scoped-v2-mcp-manually) to exercise provisioned credentials and expired-claim recovery in the isolated project.
 2. **Separate roles.** Provision distinct PM, orchestrator, developer and QA identities with minimum grants. Test denied cross-role calls.
@@ -172,6 +174,10 @@ Headless PM will store versioned instructions, decisions, checkpoints, review fi
 4. **Recover.** Test an interruption, a duplicate start, missing proof and an unavailable reviewer. Resume from the board in a fresh session. Verify that idle starts launch no children.
 5. **Measure outcomes.** Compare first-pass results, rework and measured usage across every contribution. Keep human satisfaction separate from QA ratings. MCP tool traffic alone cannot measure total token usage.
 6. **Pause safely.** Stop dispatch and account for active claims before changing writers. Stop on duplicate ownership, lost work, inaccessible patches or bypassed approvals.
+
+## V2 operator reference
+
+For a disposable project, [provision identities](#provision-a-v2-identity-locally), [publish instructions](#configure-v2-task-context-locally) and [release a plan](#plan-and-release-a-task-with-a-v2-credential). The following examples show the REST operations behind the [scoped MCP tools](#connect-to-scoped-v2-mcp-manually).
 
 ## Provision a v2 identity locally
 
@@ -198,8 +204,7 @@ intact. The v2 API reads authority from the provisioned grants.
 
 To rotate a credential, issue another for the same identity and revoke the old
 credential with `python -m src.cli.main revoke-credential CREDENTIAL_ID`. v1
-clients continue to use their existing shared keys. The v2 identity endpoint is
-available for testing ahead of v2 task operations.
+clients continue to use their existing shared keys. Use `get_identity` through scoped MCP to confirm the new credential’s grants.
 
 ## Register an orchestrator session
 
@@ -246,8 +251,8 @@ snapshot and renews its five-minute lifetime. Use
 identity's active session inventories. An expired session stops appearing
 until it is refreshed. Credential rotation retains ownership of the session.
 
-The current MCP installer uses the v1 board. Use the v2 REST API to
-[reserve an assignment](#reserve-and-claim-a-v2-assignment).
+Use `reserve_assignment` through [scoped MCP](#connect-to-scoped-v2-mcp-manually)
+or [reserve through REST](#reserve-and-claim-a-v2-assignment).
 
 ## Configure v2 task context locally
 
@@ -307,7 +312,7 @@ Use the revision returned by the latest request for each subsequent write.
 Release requires a title, description, branch, developer acceptance criteria
 and verified prerequisites. With `PROOFS_ENABLED` on, the PM must also supply
 a nonblank proof request. Prerequisites can be other v2 plans or verified
-legacy tasks. A release exposes eligible developer context and lets the REST
+legacy tasks. A release exposes eligible developer context and lets the
 orchestrator reserve the stage for a specific worker. Dispatch checks eligible
 stages in descending priority. Development submissions and QA verdicts advance
 the managed task through review and correction.
@@ -376,8 +381,8 @@ verify. The PM plan and eligible developer and QA context return the text as
 saved, including requests supplied when proofs are disabled. Omit the field
 in a plan update to retain it, or send `null` to clear it while the task is
 pending. Existing plans retain their status on upgrade. The requirement applies
-when the PM uses the v2 release action. Proof delivery and review are later
-milestones.
+when the PM uses the v2 release action. At [submission and review](#submit-and-review-a-specific-change), the developer
+provides a reference and QA checks whether the evidence is accessible and convincing.
 
 ## Reserve and claim a v2 assignment
 
@@ -542,7 +547,7 @@ developer submission. Human satisfaction is optional and separate.
 
 ## Reopen this repository’s development board
 
-For this repository's local v2 board, the database is `headless-pm-v2.db` in the checkout. To reopen that board after stopping the API, run the following from the same checkout with its environment activated. This leaves any other database configured in `.env` untouched. Start the dashboard separately as in [step 2](#2-open-the-dashboard).
+This repository’s development board uses the v1 API on the `v2` branch. Its local SQLite database is `headless-pm-v2.db` in the checkout. To reopen that board after stopping the API, run the following from the same checkout with its environment activated. This leaves any other database configured in `.env` untouched. Start the dashboard separately in [v1 mode](dashboard/README.md#v1-only-installation) from the same `v2` checkout.
 
 ```bash
 DB_CONNECTION=sqlite DATABASE_URL="sqlite:///$PWD/headless-pm-v2.db" \
@@ -554,7 +559,7 @@ DB_CONNECTION=sqlite DATABASE_URL="sqlite:///$PWD/headless-pm-v2.db" \
 
 ## Moving an existing project
 
-**Stay on v1 during development.** Keep your queue, role files and workers running. Inventory scripts, schedules, active locks and workspaces. Back up the database and configuration and test a restore separately.
+**Keep one set of writers per project.** Keep the existing v1 installation available and use an isolated copy for v2 testing. Pause competing workers before giving an orchestrator the same queue. Inventory scripts, schedules, active locks and workspaces. Back up the database and configuration and test a restore separately.
 
 | At an approved cutover | What to do |
 | --- | --- |
@@ -568,7 +573,7 @@ DB_CONNECTION=sqlite DATABASE_URL="sqlite:///$PWD/headless-pm-v2.db" \
 
 This reference covers the Python client on [`main`](https://github.com/madviking/headless-pm/tree/main). See also the [original v1 quick start](https://github.com/madviking/headless-pm/blob/191061a615cec89f122efa738f4d9684b0e924e6/README.md#-quick-start). For `v2`, [connect through MCP](#connect-codex-and-claude-code-in-one-step).
 
-Use a fresh directory, Python 3.11+ and a trusted local machine. This example uses a disposable SQLite database. Keep existing installations on their current configuration. The v1 API accepts shared keys and the dashboard exposes its configured key to the browser.
+Use a fresh directory, Python 3.11+ and a trusted local machine. This example uses a disposable SQLite database. Keep existing installations on their current configuration. The v1 API accepts shared keys. The original dashboard on `main` exposes its configured key to the browser.
 
 ### 1. Start the API
 
@@ -591,23 +596,22 @@ Startup creates the tables. Check [database health](http://127.0.0.1:6969/health
 
 ### 2. Open the dashboard
 
-With Node.js 18+ and npm, open a second terminal in the checkout. Load only your own trusted shell configuration.
+For this optional step, use the dashboard from a **separate `v2` checkout** with Node.js 18+ and npm. It can connect to the v1 API you just started on `main`. Open a terminal at the root of the `v2` checkout.
 
 ```bash
-source .env
 cd dashboard
 npm install
-NEXT_PUBLIC_API_URL=http://127.0.0.1:6969 NEXT_PUBLIC_API_KEY="$API_KEY_HEADLESS_PM" \
+DASHBOARD_MODE=v1 NEXT_PUBLIC_API_URL=http://127.0.0.1:6969 \
   npm run dev -- --hostname 127.0.0.1
 ```
 
-Open [the board](http://127.0.0.1:3001) and watch the task move as you run the commands below. If requests return 401, check the key and restart the dashboard.
+Open [the board](http://127.0.0.1:3001), enter your local v1 API key and watch the task move as you run the commands below. The [dashboard setup guide](dashboard/README.md) covers automatic reads on a private loopback v1 installation and scoped v2 access.
 
-Alternatively, [`start.sh`](start.sh) can supervise the API, dashboard and simple SSE service together. Use it **instead of** the two startup commands, on a trusted network with a fresh database. It can bind services beyond localhost and reset a database it considers incomplete. Configure `SERVICE_PORT`, `DASHBOARD_PORT` and optional `MCP_PORT` in `.env`, then run `source .env` and `NEXT_PUBLIC_API_KEY="$API_KEY_HEADLESS_PM" ./start.sh` in the activated environment.
+Alternatively, [`start.sh`](start.sh) can supervise the API, dashboard and simple SSE service together. Use it **instead of** the two startup commands, on a trusted network with a fresh database. It can bind services beyond localhost and reset a database it considers incomplete. Configure `SERVICE_PORT`, `DASHBOARD_PORT` and optional `MCP_PORT` in `.env`, then run `source .env` and `./start.sh` in the activated environment.
 
 ### 3. Connect a project
 
-In a third terminal at the Headless PM root, set `project` to your own project directory. Choose a directory without an existing `headless_pm` installation for this first run.
+Back in the Headless PM `main` checkout, set `project` to your own project directory. Choose a directory without an existing `headless_pm` installation for this first run.
 
 ```bash
 source .venv/bin/activate

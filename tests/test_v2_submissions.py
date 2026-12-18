@@ -127,7 +127,12 @@ def test_authoritative_two_attempt_history(dispatch_board, clock, monkeypatch, t
         assert qa.post(f"{qa_url}/review", headers=qa_token, json={
             **rejection, "proof_access": None,
         }).status_code == 422
-    assert qa.post(f"{qa_url}/review", headers=qa_token, json={**rejection, "developer_rating": 6}).status_code == 422
+    unrated_rejection = {key: value for key, value in rejection.items() if key != "developer_rating"}
+    assert qa.post(f"{qa_url}/review", headers=qa_token, json=unrated_rejection).status_code == 422
+    for invalid_rating in (None, 0, 6, "2", True):
+        assert qa.post(f"{qa_url}/review", headers=qa_token, json={
+            **unrated_rejection, "developer_rating": invalid_rating,
+        }).status_code == 422
     rejected = _race_same_write(qa, f"{qa_url}/review", qa_token, rejection)
     assert rejected["actor_id"] == ids["reviewer"] and rejected["developer_rating"] == 2
     assert accepted(pm.get(f"{task_url}/plan"))["status"] == "created"
@@ -193,6 +198,26 @@ def test_authoritative_two_attempt_history(dispatch_board, clock, monkeypatch, t
         assert len(session.exec(select(TaskSubmission)).all()) == 2
         assert len(session.exec(select(SubmissionReview)).all()) == 2
         assert not session.exec(select(AssignmentHold)).all()
+
+    monkeypatch.setenv("DASHBOARD_PROOF_ROOT", str(tmp_path))
+    dashboard_task_url = f"/api/v2/dashboard/tasks/{task_id}"
+    proof_url = f"{dashboard_task_url}/submissions/{corrected['execution_id']}/proof"
+    for historical_body in (unrated_rejection, {**unrated_rejection, "developer_rating": None}):
+        # Simulate both persisted forms of an unrated review in this disposable database.
+        with Session(engine) as session:
+            row = session.get(SubmissionReview, rejected["execution_id"])
+            row.body = {key: value for key, value in historical_body.items() if key != "submission_id"}
+            session.commit()
+        expected_review = {**rejected, "developer_rating": None}
+        historical = accepted(pm.get(submissions_url))
+        assert historical == [{**first, "review": expected_review}, {**corrected, "review": approved}]
+        detail = accepted(pm.get(f"{dashboard_task_url}/detail"))
+        assert [entry["review"] for entry in detail["submissions"]] == [expected_review, approved]
+        assert detail["proofs"][str(corrected["execution_id"])]["state"] == "file"
+        assert pm.get(proof_url).content == verified_proof.read_bytes()
+        assert developer.get(f"{dashboard_task_url}/detail").status_code == 403
+        assert developer.get(proof_url).status_code == 403
+
     evidence = json.dumps({
         "submissions": history, "worker_executions": workers,
     }, indent=2).replace(str(tmp_path), "$ARTIFACT_ROOT")
