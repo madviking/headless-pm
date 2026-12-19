@@ -7,6 +7,7 @@ This changelog follows a simple, human-curated format grouped by date and change
 ## 2026-12-18
 
 - Documentation
+  - Updated the [v2 transition plan](docs/development/V2_TRANSITION_PLAN.md) with the daily-use assessment, proposed backlog, evidence preservation, migration and rollback checks, and acceptance on a real project copy. All proposed work remains pending.
   - Updated the [orchestration guide](README.md#start-an-orchestration-session) with a launch prompt, role and model selection, independent review, recovery and results from the dashboard build. Clarified when to use shared v1 or scoped v2 MCP.
 - Changed
   - Added a scoped Overview with linked registration, worker, verified task, committed task, blocker and service counts from the corresponding dashboard views. Legacy Overview keeps its task and service summaries without estimated trends.
